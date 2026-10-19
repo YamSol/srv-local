@@ -1,15 +1,12 @@
-# srv-local
 
-Servidor de casa: projetos em Docker Compose expostos pela Cloudflare em subdomínios de `myptr.cc`, pelo túnel `mysrv`.
+## Subir junto com o Windows
 
+```powershell
+pwsh -File scripts/install-startup.ps1
 ```
-Internet → Cloudflare (*.myptr.cc) → gateway (cloudflared → nginx) → projeto
-```
 
-| Pasta | O que é | Endereço |
-|---|---|---|
-| [`gateway/`](gateway/) | cloudflared + nginx compartilhados; um arquivo por subdomínio em `sites/` | — |
-| [`openlift-backend/`](openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | https://openlift.myptr.cc |
+Cria o atalho `srv-local.lnk` na pasta Inicializar (`shell:startup`). No login, o [`scripts/start.ps1`](scripts/start.ps1) liga o Docker Desktop se precisar, espera até 5 minutos ele responder e sobe o `gateway` e o `openlift-backend`. Log em `%LOCALAPPDATA%\srv-local\start.log`. Para desfazer, apague o atalho.
+kend/`](openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | https://openlift.myptr.cc |
 
 ## Subindo do zero
 
