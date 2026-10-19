@@ -1,0 +1,62 @@
+# OpenLift — backend de teste em casa, em https://openlift.myptr.cc
+#
+# A entrada pela internet (cloudflared + nginx) fica no projeto ../gateway,
+# que precisa estar no ar antes: ele cria a rede "srv-local".
+
+name: openlift-backend
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: openlift
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: openlift
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openlift"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    # Imagem publicada pelo workflow Backend CD a cada push na main.
+    image: ghcr.io/s06-2026-2/openlift-api:${API_TAG:-staging}
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://openlift:${POSTGRES_PASSWORD}@db:5432/openlift
+      ENV: ${ENV:-staging}
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
+      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX}
+      NOSTR_RELAYS: ${NOSTR_RELAYS}
+    # Migrations e seed (idempotente) a cada subida, depois o servidor.
+    command: >
+      sh -c "alembic upgrade head
+      && python -m app.infra.db.seed
+      && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"
+    # Acesso direto pela rede de casa, sem passar pela Cloudflare.
+    ports:
+      - "${API_PORT:-8088}:8000"
+    networks:
+      default:
+      srv-local:
+        aliases: [openlift-api]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+volumes:
+  db_data:
+
+networks:
+  srv-local:
+    external: true

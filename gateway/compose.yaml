@@ -1,0 +1,35 @@
+# Gateway compartilhado dos projetos em srv-local.
+#
+# Internet → Cloudflare (myptr.cc, *.myptr.cc) → cloudflared → nginx:80 → <projeto>
+#
+# As rotas do túnel ficam no painel da Cloudflare e apontam para http://nginx:80,
+# por isso o serviço precisa se chamar "nginx". O nginx escolhe o projeto pelo
+# subdomínio: um arquivo por site em sites/.
+#
+# Cada projeto entra na rede "srv-local" (external) com um alias próprio.
+
+name: gateway
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ./sites:/etc/nginx/conf.d:ro
+    networks:
+      - srv-local
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?defina TUNNEL_TOKEN no .env}
+    networks:
+      - srv-local
+    depends_on:
+      - nginx
+
+networks:
+  srv-local:
+    name: srv-local
