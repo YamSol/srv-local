@@ -4,6 +4,8 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+## [0.2.0] - 2026-12-16
+
 ### Mudado
 - Cada instância publicada ganha o próprio hostname (`<sub>.myptr.cc`) em vez de depender de um curinga; `[gateway]` aceita `tunnel` e `origin`.
 
