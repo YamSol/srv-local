@@ -4,6 +4,9 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Adicionado
+- `tools/install.ps1`: instala ou atualiza a partir da release, conferindo o SHA-256, e liga o autostart.
+
 ## [0.1.0] - 2026-12-16
 
 ### Adicionado
