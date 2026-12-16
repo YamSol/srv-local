@@ -1,2 +1,5 @@
-# Segredos de cada projeto (modelos em .env.example)
+# Segredos de cada instância (modelos em .env.example)
 .env
+
+# Build do Rust
+/target/

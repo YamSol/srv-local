@@ -1,0 +1,37 @@
+[package]
+name = "srv-local"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Gerencia as instâncias Docker Compose do servidor de casa, expostas pela Cloudflare em subdomínios de myptr.cc"
+repository = "https://github.com/YamSol/srv-local"
+publish = false
+default-run = "srv-local"
+
+[lib]
+name = "srv_local"
+path = "src/lib.rs"
+
+# App de bandeja: sobe com o Windows, sem janela de console.
+[[bin]]
+name = "srv-local"
+path = "src/main.rs"
+
+# Linha de comando para o terminal e para scripts.
+[[bin]]
+name = "srvctl"
+path = "src/bin/srvctl.rs"
+
+[dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
