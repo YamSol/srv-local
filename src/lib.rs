@@ -6,11 +6,13 @@
 //! - [`gateway`]: sites do nginx gerados a partir das rotas;
 //! - [`docker`]: chamadas ao `docker` e ao `docker compose`;
 //! - [`scaffold`]: criação e arquivamento de instâncias;
+//! - [`journal`]: log em arquivo.
 
 pub mod config;
 pub mod docker;
 pub mod gateway;
 pub mod instance;
+pub mod journal;
 pub mod manifest;
 pub mod scaffold;
 
