@@ -3,9 +3,11 @@
 //! - [`config`]: onde ficam as instâncias e os arquivos do app;
 //! - [`manifest`]: o `srv.toml` de cada instância;
 //! - [`instance`]: descoberta das instâncias em disco;
-//! - [`gateway`]: sites do nginx gerados a partir das rotas.
+//! - [`gateway`]: sites do nginx gerados a partir das rotas;
+//! - [`docker`]: chamadas ao `docker` e ao `docker compose`;
 
 pub mod config;
+pub mod docker;
 pub mod gateway;
 pub mod instance;
 pub mod manifest;
