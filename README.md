@@ -22,7 +22,7 @@ Instâncias hoje:
 | Instância | O que é | Endereço | Ligada |
 |---|---|---|---|
 | [`gateway`](instances/gateway/) | Túnel Cloudflare + nginx | `*.myptr.cc` | sim |
-| [`openlift-backend`](instances/openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | https://openlift.myptr.cc | não |
+| [`openlift-backend`](instances/openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | https://openlift.myptr.cc | sim |
 
 ## O app
 
