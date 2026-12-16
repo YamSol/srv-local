@@ -11,7 +11,8 @@
 //! max_body = "10m"
 //! ```
 //!
-//! O gateway tem `kind = "gateway"` e `[gateway] domain = "myptr.cc"`.
+//! O gateway tem `kind = "gateway"` e `[gateway] domain = "myptr.cc"` (mais
+//! `tunnel = "srv"` e `origin = "http://nginx:80"`, os padrões).
 
 use std::path::Path;
 
@@ -74,7 +75,22 @@ pub struct Route {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GatewaySettings {
+    /// Domínio-base: cada instância vira `<subdomínio>.<domain>`.
     pub domain: String,
+    /// Nome do túnel da Cloudflare (criado pela API se não existir).
+    #[serde(default = "default_tunnel")]
+    pub tunnel: String,
+    /// Para onde o túnel manda os pedidos: o nginx do gateway.
+    #[serde(default = "default_origin")]
+    pub origin: String,
+}
+
+fn default_tunnel() -> String {
+    "srv".to_owned()
+}
+
+fn default_origin() -> String {
+    "http://nginx:80".to_owned()
 }
 
 fn default_true() -> bool {
@@ -139,6 +155,9 @@ impl Manifest {
             (Kind::App, Some(_)) => bail!("[gateway] só vale com kind = \"gateway\""),
             (Kind::Gateway, Some(g)) if !g.domain.split('.').all(is_valid_label) => {
                 bail!("domínio inválido {:?}", g.domain)
+            }
+            (Kind::Gateway, Some(g)) if g.tunnel.trim().is_empty() => {
+                bail!("[gateway] tunnel vazio")
             }
             _ => Ok(()),
         }
@@ -212,7 +231,10 @@ mod tests {
     fn gateway_exige_dominio() {
         assert!(Manifest::parse("kind = \"gateway\"").is_err());
         let m = Manifest::parse("kind = \"gateway\"\n[gateway]\ndomain = \"myptr.cc\"").unwrap();
-        assert_eq!(m.gateway.unwrap().domain, "myptr.cc");
+        let gw = m.gateway.unwrap();
+        assert_eq!(gw.domain, "myptr.cc");
+        assert_eq!(gw.tunnel, "srv");
+        assert_eq!(gw.origin, "http://nginx:80");
     }
 
     #[test]
