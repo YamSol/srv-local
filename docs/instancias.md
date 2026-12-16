@@ -36,11 +36,12 @@ O gateway é marcado assim:
 kind = "gateway"
 order = 0
 
-[gateway]
-domain = "myptr.cc"          # cada instância vira <subdomínio>.myptr.cc
+[gateway]                    # opcional; estes são os padrões
 tunnel = "srv"               # túnel da Cloudflare (criado se não existir)
 origin = "http://nginx:80"   # para onde o túnel manda
 ```
+
+O domínio não fica no `srv.toml`: cada instância vira `<subdomínio>.<domínio>`, e o domínio é escolhido entre as zonas da sua conta Cloudflare (painel → **Cloudflare**, ou `srvctl domain set exemplo.com`) e guardado em `%APPDATA%\srv-local\config.toml`. Um `domain = "…"` antigo em `[gateway]` ainda é lido enquanto o `config.toml` não tem domínio, e migra para ele na primeira gravação. Veja [Domínio](../README.md#domínio).
 
 Campos desconhecidos são erro: um `enable = true` com erro de digitação não passa em silêncio. Uma instância com erro aparece como aviso e não impede as outras.
 

@@ -8,6 +8,8 @@ Internet → Cloudflare → cloudflared → nginx:80 → <alias>:<porta> na rede
 
 O gateway sobe antes de qualquer instância (`kind = "gateway"` no [`srv.toml`](srv.toml)) e cria a rede `srv-local`.
 
+O domínio dos subdomínios (nos exemplos, `exemplo.com`) não fica aqui: é escolhido entre as zonas da sua conta Cloudflare e guardado no `config.toml` do usuário ([Domínio](../../README.md#domínio)). Sem domínio escolhido, o gateway sobe só o nginx: o túnel fica parado e nenhum site é gerado.
+
 ## Sites
 
 | Arquivo em `sites/` | Origem |
@@ -34,9 +36,9 @@ Ligar, desligar ou mudar a rota de uma instância regenera os sites e recarrega 
 2. No `srv.toml` da instância:
    ```toml
    [route]
-   subdomain = "meuprojeto"          # meuprojeto.myptr.cc
+   subdomain = "meuprojeto"          # meuprojeto.exemplo.com
    upstream = "meuprojeto-web:8080"  # alias:porta na rede srv-local
    ```
-3. O app (ou `srvctl sync`) gera o site, recarrega o nginx e, com o API token conectado, cria a rota no túnel e o CNAME `meuprojeto.myptr.cc`. Nada de painel da Cloudflare.
+3. O app (ou `srvctl sync`) gera o site, recarrega o nginx e, com o API token conectado, cria a rota no túnel e o CNAME `meuprojeto.exemplo.com`. Nada de painel da Cloudflare.
 
 A instância criada pelo app já sai com esses dois passos prontos.

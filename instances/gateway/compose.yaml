@@ -1,6 +1,6 @@
 # Gateway compartilhado dos projetos em srv-local.
 #
-# Internet → Cloudflare (<sub>.myptr.cc) → cloudflared → nginx:80 → <projeto>
+# Internet → Cloudflare (<sub>.<domínio>) → cloudflared → nginx:80 → <projeto>
 #
 # O srv-local cria o túnel, as rotas (um hostname por instância → http://nginx:80)
 # e o DNS pela API da Cloudflare, e passa o TUNNEL_TOKEN ao subir; por isso o
