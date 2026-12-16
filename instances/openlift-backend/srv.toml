@@ -1,5 +1,6 @@
 description = "API do OpenLift + Postgres"
-enabled = false
+kind = "app"
+enabled = true
 order = 10
 
 [route]
