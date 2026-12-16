@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
+use crate::cloudflare;
 use crate::docker::{self, Compose, Container, Sink};
 use crate::gateway;
 use crate::instance::{self, Instance, Inventory, Problems};
@@ -93,8 +94,16 @@ impl Manager {
         instance::discover(&self.root)
     }
 
+    /// O Compose da instância; o do gateway leva o token do túnel guardado, que
+    /// vale mais que o `TUNNEL_TOKEN` do `.env`.
     fn compose(instance: &Instance) -> Compose {
-        Compose::new(instance.compose_file())
+        let compose = Compose::new(instance.compose_file());
+        if instance.is_gateway()
+            && let Ok(Some(token)) = cloudflare::cached_tunnel_token()
+        {
+            return compose.with_env("TUNNEL_TOKEN", token);
+        }
+        compose
     }
 
     /// Estado de todas as instâncias. Sem Docker, tudo vem `Unknown`.
@@ -164,8 +173,14 @@ impl Manager {
                     "» subindo {} antes (cria a rede srv-local)",
                     gw.name
                 ));
+                if cloudflare::cached_tunnel_token()?.is_none() {
+                    self.sync_cloudflare(&inventory, false, sink)?;
+                }
                 Self::compose(gw).up(sink)?;
             }
+        }
+        if instance.is_gateway() && cloudflare::cached_tunnel_token()?.is_none() {
+            self.sync_cloudflare(&inventory, false, sink)?;
         }
         sink(&format!("» subindo {name}"));
         Self::compose(instance).up(sink)
@@ -220,8 +235,60 @@ impl Manager {
         }
     }
 
-    /// Regenera os sites do gateway; com `reload`, recarrega o nginx se algo mudou.
+    /// Túnel, rotas e DNS na Cloudflare pela API (veja [`cloudflare::sync`]).
+    ///
+    /// Sem API token não faz nada, a não ser com `strict`, que vira erro; sem
+    /// `strict`, uma falha da API só vira aviso, para não segurar o boot.
+    /// Se o token do túnel mudou e o gateway está de pé, recria o `cloudflared`.
+    pub fn sync_cloudflare(
+        &self,
+        inventory: &Inventory,
+        strict: bool,
+        sink: Sink,
+    ) -> Result<Option<cloudflare::Report>> {
+        let Some(api_token) = cloudflare::api_token()? else {
+            if strict {
+                anyhow::bail!(
+                    "sem API token da Cloudflare: rode `srvctl cloudflare login` (ou defina {})",
+                    cloudflare::TOKEN_ENV
+                );
+            }
+            return Ok(None);
+        };
+        let gw = inventory.gateway().context("sem gateway")?;
+        let settings = gw
+            .manifest
+            .gateway
+            .as_ref()
+            .context("gateway sem domínio")?;
+        let hostnames = gateway::hostnames(inventory, &settings.domain);
+        let before = cloudflare::cached_tunnel_token().ok().flatten();
+        let report = match cloudflare::sync(&api_token, settings, &hostnames, sink) {
+            Ok(report) => report,
+            Err(err) if !strict => {
+                sink(&format!("aviso: cloudflare: {err:#}"));
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
+        if before.as_deref() != Some(report.tunnel_token.as_str()) {
+            let compose = Self::compose(gw);
+            if docker::engine_ready()
+                && compose
+                    .ps()
+                    .is_ok_and(|cs| cs.iter().any(|c| c.service == "cloudflared"))
+            {
+                sink("cloudflare: token do túnel novo, recriando o cloudflared");
+                compose.up(sink)?;
+            }
+        }
+        Ok(Some(report))
+    }
+
+    /// Regenera os sites do gateway e sincroniza a Cloudflare (se houver API
+    /// token); com `reload`, recarrega o nginx se algo mudou.
     pub fn sync_sites(&self, inventory: &Inventory, reload: bool, sink: Sink) -> Result<()> {
+        self.sync_cloudflare(inventory, false, sink)?;
         let report = gateway::sync_sites(inventory)?;
         for path in &report.written {
             sink(&format!("site gerado: {}", file_name(path)));
