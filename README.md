@@ -73,6 +73,18 @@ No login, o Windows roda `srv-local.exe --background`: só o ícone aparece na b
 
 O registro aponta para o `srv-local.exe` que está ao lado do `srvctl.exe` usado no comando; rode de novo depois de mover os executáveis. `autostart on` também apaga o atalho antigo `srv-local.lnk` da pasta Inicializar, dos tempos do `scripts/start.ps1`.
 
+## Instalar
+
+Baixe o zip da [última release](https://github.com/YamSol/srv-local/releases/latest), extraia numa pasta fixa (por exemplo `%LOCALAPPDATA%\Programs\srv-local`) e:
+
+```powershell
+.\srvctl.exe root C:\Users\yam\Programming\srv-local\instances   # onde ficam as instâncias
+.\srvctl.exe autostart on                                        # sobe com o Windows, só na bandeja
+.\srv-local.exe                                                  # abre agora
+```
+
+Para atualizar, feche o app pela bandeja (Sair), troque os dois `.exe` e abra de novo.
+
 ## Subindo do zero
 
 ```powershell
