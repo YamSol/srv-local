@@ -26,7 +26,7 @@ try {
         Write-Host "Subindo $p..."
         # --pull missing: no boot a rede pode ainda não estar pronta; atualizar a
         # imagem fica para o "docker compose pull" manual.
-        docker compose -f (Join-Path $root "$p\compose.yaml") up -d --pull missing
+        docker compose -f (Join-Path $root "instances\$p\compose.yaml") up -d --pull missing
         if ($LASTEXITCODE -ne 0) { throw "Falha ao subir $p." }
     }
     Write-Host 'Tudo no ar.'
