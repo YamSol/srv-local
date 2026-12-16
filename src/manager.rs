@@ -134,7 +134,7 @@ impl Manager {
         self.sync_sites(&inventory, false, sink)?;
         let mut failed = Vec::new();
         for instance in inventory.instances.iter().filter(|i| i.manifest.enabled) {
-            sink(&format!("▸ subindo {}", instance.name));
+            sink(&format!("» subindo {}", instance.name));
             if let Err(err) = Self::compose(instance).up(sink) {
                 sink(&format!("erro em {}: {err:#}", instance.name));
                 failed.push(instance.name.clone());
@@ -161,25 +161,25 @@ impl Manager {
                 .is_ok_and(|cs| cs.iter().any(|c| c.is_running()))
             {
                 sink(&format!(
-                    "▸ subindo {} antes (cria a rede srv-local)",
+                    "» subindo {} antes (cria a rede srv-local)",
                     gw.name
                 ));
                 Self::compose(gw).up(sink)?;
             }
         }
-        sink(&format!("▸ subindo {name}"));
+        sink(&format!("» subindo {name}"));
         Self::compose(instance).up(sink)
     }
 
     pub fn down(&self, name: &str, sink: Sink) -> Result<()> {
         let inventory = self.inventory()?;
-        sink(&format!("▸ parando {name}"));
+        sink(&format!("» parando {name}"));
         Self::compose(inventory.require(name)?).down(sink)
     }
 
     pub fn restart(&self, name: &str, sink: Sink) -> Result<()> {
         let inventory = self.inventory()?;
-        sink(&format!("▸ reiniciando {name}"));
+        sink(&format!("» reiniciando {name}"));
         Self::compose(inventory.require(name)?).restart(sink)
     }
 
@@ -187,7 +187,7 @@ impl Manager {
     pub fn update(&self, name: &str, sink: Sink) -> Result<()> {
         let inventory = self.inventory()?;
         let compose = Self::compose(inventory.require(name)?);
-        sink(&format!("▸ atualizando {name}"));
+        sink(&format!("» atualizando {name}"));
         compose.pull(sink)?;
         compose.up(sink)
     }
