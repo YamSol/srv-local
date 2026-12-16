@@ -531,7 +531,15 @@ impl Window {
                     (Some(route), Some(domain)) => {
                         let url = format!("https://{}.{domain}", route.subdomain);
                         ui.horizontal(|ui| {
-                            ui.hyperlink_to(RichText::new(&url).color(AMBER), &url);
+                            // O eframe aqui não liga o recurso `links`, então
+                            // `hyperlink_to` não abriria nada.
+                            if ui
+                                .link(RichText::new(&url).color(AMBER))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                let _ = open::that_detached(&url);
+                            }
                             ui.label(
                                 RichText::new(format!("→ {}", route.upstream)).color(TEXT_DIM),
                             );
