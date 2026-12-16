@@ -75,7 +75,13 @@ O registro aponta para o `srv-local.exe` que está ao lado do `srvctl.exe` usado
 
 ## Instalar
 
-Baixe o zip da [última release](https://github.com/YamSol/srv-local/releases/latest), extraia numa pasta fixa (por exemplo `%LOCALAPPDATA%\Programs\srv-local`) e:
+Com o repositório clonado e o `gh` autenticado, um comando baixa a última release, confere o SHA-256, instala em `%LOCALAPPDATA%\Programs\srv-local`, aponta para `instances/`, liga o autostart e abre o app na bandeja (serve também para atualizar):
+
+```powershell
+pwsh -File tools/install.ps1                 # ou -Version v0.1.0
+```
+
+Na mão: baixe o zip da [última release](https://github.com/YamSol/srv-local/releases/latest), extraia numa pasta fixa (por exemplo `%LOCALAPPDATA%\Programs\srv-local`) e:
 
 ```powershell
 .\srvctl.exe root C:\Users\yam\Programming\srv-local\instances   # onde ficam as instâncias
@@ -83,7 +89,7 @@ Baixe o zip da [última release](https://github.com/YamSol/srv-local/releases/la
 .\srv-local.exe                                                  # abre agora
 ```
 
-Para atualizar, feche o app pela bandeja (Sair), troque os dois `.exe` e abra de novo.
+Para atualizar na mão, feche o app pela bandeja (Sair), troque os dois `.exe` e abra de novo.
 
 ## Subindo do zero
 
