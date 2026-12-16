@@ -1,35 +1,38 @@
-# Instala (ou atualiza) o srv-local a partir de uma release do GitHub.
+# Instala o srv-local pelo Setup da release do GitHub, sem perguntas.
 #
 #   pwsh -File tools/install.ps1                  # última release
-#   pwsh -File tools/install.ps1 -Version v0.1.0
+#   pwsh -File tools/install.ps1 -Version v0.3.0
 #
-# Fecha o app se estiver aberto, extrai os executáveis em
-# %LOCALAPPDATA%\Programs\srv-local, grava a pasta de instâncias, liga o
-# autostart e abre o app só na bandeja. Precisa do gh autenticado (repo privado).
+# Para a maioria das pessoas basta baixar e abrir o SrvLocal-win-Setup.exe da
+# release. Este script serve para instalar de um terminal e para migrar a
+# instalação antiga (0.2.x, extraída em %LOCALAPPDATA%\Programs\srv-local):
+# fecha o app, roda o Setup em silêncio, grava a pasta de instâncias se ainda
+# não houver uma gravada e apaga a pasta antiga. O Setup instala em
+# %LOCALAPPDATA%\SrvLocal, cria os atalhos, liga o autostart e abre o app na
+# bandeja. Depois disso o próprio app se atualiza.
 
 param(
     [string]$Version = '',
-    [string]$Root = (Join-Path (Split-Path -Parent $PSScriptRoot) 'instances'),
-    [string]$Dest = (Join-Path $env:LOCALAPPDATA 'Programs\srv-local')
+    [string]$Root = (Join-Path (Split-Path -Parent $PSScriptRoot) 'instances')
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = 'YamSol/srv-local'
+$setupName = 'SrvLocal-win-Setup.exe'
+$old = Join-Path $env:LOCALAPPDATA 'Programs\srv-local'
+$installed = Join-Path $env:LOCALAPPDATA 'SrvLocal\current'
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "srv-local-install-$PID"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
-    Write-Host "Baixando a release $(if ($Version) { $Version } else { 'mais nova' })..."
-    $ghArgs = @('release', 'download')
-    if ($Version) { $ghArgs += $Version }
-    $ghArgs += @('--repo', $repo, '--pattern', '*-windows-x64.zip*', '--dir', $tmp)
-    gh @ghArgs
-    if ($LASTEXITCODE -ne 0) { throw 'gh release download falhou.' }
-
-    $zip = Get-ChildItem $tmp -Filter '*.zip' | Select-Object -First 1
-    $expected = (Get-Content "$($zip.FullName).sha256" -Raw).Split(' ')[0].Trim()
-    $actual = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower()
-    if ($expected -ne $actual) { throw "SHA-256 não confere: $actual" }
+    $url = if ($Version) {
+        "https://github.com/$repo/releases/download/$Version/$setupName"
+    } else {
+        "https://github.com/$repo/releases/latest/download/$setupName"
+    }
+    Write-Host "Baixando $url"
+    $setup = Join-Path $tmp $setupName
+    Invoke-WebRequest $url -OutFile $setup -UseBasicParsing
 
     $running = Get-Process srv-local -ErrorAction SilentlyContinue
     if ($running) {
@@ -38,15 +41,23 @@ try {
         Start-Sleep 1
     }
 
-    New-Item -ItemType Directory -Force $Dest | Out-Null
-    Expand-Archive $zip.FullName -DestinationPath $Dest -Force
-    Write-Host "Instalado em $Dest"
+    Write-Host 'Instalando...'
+    $proc = Start-Process $setup -ArgumentList '--silent', '--', '--background' -Wait -PassThru
+    if ($proc.ExitCode -ne 0) { throw "o Setup saiu com código $($proc.ExitCode)" }
 
-    $srvctl = Join-Path $Dest 'srvctl.exe'
-    & $srvctl root $Root
-    & $srvctl autostart on
-    Start-Process (Join-Path $Dest 'srv-local.exe') -ArgumentList '--background'
-    Write-Host 'srv-local rodando na bandeja.'
+    # Pasta de instâncias: grava só se ainda não houver uma no config.toml.
+    $srvctl = Join-Path $installed 'srvctl.exe'
+    Push-Location $env:TEMP
+    try { $current = & $srvctl root 2>$null } finally { Pop-Location }
+    if (-not ($current -match '\(config\.toml\)') -and (Test-Path $Root)) {
+        & $srvctl root $Root
+    }
+
+    if (Test-Path $old) {
+        Write-Host "Apagando a instalação antiga em $old"
+        Remove-Item -Recurse -Force -LiteralPath $old
+    }
+    Write-Host "Instalado em $(Split-Path -Parent $installed); srv-local rodando na bandeja."
 }
 finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
