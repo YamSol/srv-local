@@ -88,6 +88,17 @@ pub fn desired_sites(inventory: &Inventory, domain: &str) -> Result<BTreeMap<Str
     Ok(sites)
 }
 
+/// Hostnames públicos das instâncias ligadas com rota, em ordem.
+pub fn hostnames(inventory: &Inventory, domain: &str) -> Vec<String> {
+    let mut hosts: Vec<String> = published(inventory)
+        .filter_map(|i| i.manifest.route.as_ref())
+        .map(|r| format!("{}.{domain}", r.subdomain))
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
 /// Instâncias ligadas e com rota, fora o próprio gateway.
 pub fn published(inventory: &Inventory) -> impl Iterator<Item = &Instance> {
     inventory
