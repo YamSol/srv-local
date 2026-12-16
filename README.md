@@ -46,6 +46,18 @@ srvctl root C:\caminho\instances  # grava a pasta no config.toml
 
 Tudo que o `srvctl` e o app fazem vai para `%LOCALAPPDATA%\srv-local\srv-local.log`.
 
+## Subir com o Windows
+
+```powershell
+srvctl autostart on       # grava HKCU\Software\Microsoft\Windows\CurrentVersion\Run\srv-local
+srvctl autostart          # mostra o estado
+srvctl autostart off
+```
+
+No login, o Windows roda `srv-local.exe --background`: só o ícone aparece na bandeja, sem janela. O app liga o Docker Desktop se preciso (espera até 5 minutos), gera os sites do gateway e sobe as instâncias ligadas, gateway primeiro.
+
+O registro aponta para o `srv-local.exe` que está ao lado do `srvctl.exe` usado no comando; rode de novo depois de mover os executáveis. `autostart on` também apaga o atalho antigo `srv-local.lnk` da pasta Inicializar, dos tempos do `scripts/start.ps1`.
+
 ## Subindo do zero
 
 ```powershell
