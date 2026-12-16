@@ -4,6 +4,15 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Adicionado
+- Instalador `SrvLocal-win-Setup.exe` (Velopack) na release: instala por usuário, sem admin, cria atalhos no Menu Iniciar e na Área de Trabalho, liga o autostart e registra o desinstalador em Configurações → Apps.
+- O app se atualiza: procura versão nova a cada 6 horas e oferece **Atualizar para X** na bandeja e no painel; baixa só a diferença quando dá e não para os containers.
+- `srvctl self-update` (e `--check`).
+
+### Mudado
+- `tools/install.ps1` baixa e roda o Setup em silêncio e apaga a instalação antiga em `%LOCALAPPDATA%\Programs\srv-local`.
+- O repositório agora é público.
+
 ### Corrigido
 - O link da rota na ficha da instância não abria o navegador.
 

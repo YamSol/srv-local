@@ -95,25 +95,34 @@ srvctl autostart off
 
 No login, o Windows roda `srv-local.exe --background`: só o ícone aparece na bandeja, sem janela. O app liga o Docker Desktop se preciso (espera até 5 minutos), gera os sites do gateway e sobe as instâncias ligadas, gateway primeiro.
 
-O registro aponta para o `srv-local.exe` que está ao lado do `srvctl.exe` usado no comando; rode de novo depois de mover os executáveis. `autostart on` também apaga o atalho antigo `srv-local.lnk` da pasta Inicializar, dos tempos do `scripts/start.ps1`.
+O registro aponta para o `srv-local.exe` que está ao lado do `srvctl.exe` usado no comando (o Setup liga isso sozinho); rode de novo depois de mover os executáveis. `autostart on` também apaga o atalho antigo `srv-local.lnk` da pasta Inicializar, dos tempos do `scripts/start.ps1`.
 
 ## Instalar
 
-Com o repositório clonado e o `gh` autenticado, um comando baixa a última release, confere o SHA-256, instala em `%LOCALAPPDATA%\Programs\srv-local`, aponta para `instances/`, liga o autostart e abre o app na bandeja (serve também para atualizar):
+Baixe e abra o **[SrvLocal-win-Setup.exe](https://github.com/YamSol/srv-local/releases/latest/download/SrvLocal-win-Setup.exe)** da última release. Ele instala só para o seu usuário, sem pedir administrador, em `%LOCALAPPDATA%\SrvLocal`, e:
+
+- cria os atalhos **srv-local** no Menu Iniciar e na Área de Trabalho;
+- liga o autostart (o app sobe com o Windows, só na bandeja);
+- registra o desinstalador em **Configurações → Apps**. Desinstalar tira o autostart e os atalhos; containers, instâncias e tokens ficam.
+
+Na primeira abertura, o painel pede a pasta das instâncias (ou rode `srvctl root <pasta>`).
+
+Do terminal, sem perguntas (também migra a instalação antiga da 0.2, em `%LOCALAPPDATA%\Programs\srv-local`):
 
 ```powershell
-pwsh -File tools/install.ps1                 # ou -Version v0.1.0
+pwsh -File tools/install.ps1                 # ou -Version v0.3.0
 ```
 
-Na mão: baixe o zip da [última release](https://github.com/YamSol/srv-local/releases/latest), extraia numa pasta fixa (por exemplo `%LOCALAPPDATA%\Programs\srv-local`) e:
+O zip da release continua lá, com os dois `.exe` soltos, para quem não quer instalador. Ele não se atualiza sozinho.
+
+### Atualizar
+
+O app procura versão nova um minuto depois de abrir e depois a cada 6 horas. Quando há uma, o tooltip da bandeja avisa, o menu mostra **Atualizar para X** e o cabeçalho do painel ganha a etiqueta **▲ X · ATUALIZAR**. Ao clicar, ele baixa a versão (só a diferença, quando dá) e reabre do mesmo jeito que estava. Os containers não param. Do terminal:
 
 ```powershell
-.\srvctl.exe root C:\Users\yam\Programming\srv-local\instances   # onde ficam as instâncias
-.\srvctl.exe autostart on                                        # sobe com o Windows, só na bandeja
-.\srv-local.exe                                                  # abre agora
+srvctl self-update --check   # só diz se há versão nova
+srvctl self-update           # atualiza e reabre o app na bandeja
 ```
-
-Para atualizar na mão, feche o app pela bandeja (Sair), troque os dois `.exe` e abra de novo.
 
 ## Subindo do zero
 
