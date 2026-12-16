@@ -1,0 +1,9 @@
+# Entrada compartilhada: túnel da Cloudflare (cloudflared) + nginx.
+# Sobe antes de tudo e cria a rede "srv-local". Os sites em sites/ com
+# "# gerado pelo srv-local" na primeira linha saem das [route] das instâncias.
+description = "Túnel Cloudflare + nginx por subdomínio"
+kind = "gateway"
+order = 0
+
+[gateway]
+domain = "myptr.cc"
