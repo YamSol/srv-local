@@ -37,4 +37,6 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-O workflow de release compila e anexa os executáveis à release da tag.
+O workflow de release compila, empacota com o `vpk` do Velopack (gerando o delta a partir da release anterior) e anexa à release da tag o `SrvLocal-win-Setup.exe`, o feed `releases.win.json` com os `.nupkg` e o zip com os executáveis. Os apps instalados acham a versão nova nesse feed. Por isso a versão da tag precisa ser maior que a anterior, e a release não pode ser rascunho.
+
+Para testar o pacote localmente: `dotnet tool install -g vpk --version 1.2.161` e o mesmo `vpk pack` do workflow.
