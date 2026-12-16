@@ -1,5 +1,11 @@
 //! Núcleo do srv-local: tudo que o app de bandeja e o `srvctl` compartilham.
+//!
+//! - [`config`]: onde ficam as instâncias e os arquivos do app;
+//! - [`manifest`]: o `srv.toml` de cada instância;
+//! - [`instance`]: descoberta das instâncias em disco;
+//! - [`gateway`]: sites do nginx gerados a partir das rotas.
 
+pub mod config;
 pub mod gateway;
 pub mod instance;
 pub mod manifest;
