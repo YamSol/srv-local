@@ -288,7 +288,11 @@ fn cloudflare_login() -> Result<()> {
     println!("  Zona  → DNS → Editar");
     println!("  Zona  → Zona → Ler");
     let token = if std::io::stdin().is_terminal() {
-        rpassword::prompt_password("API token (não aparece na tela): ")?
+        // O prompt do rpassword sai em UTF-8 cru e o console mostra "n├úo";
+        // o print! do Rust escreve certo no console do Windows.
+        print!("Cole o API token (não aparece na tela) e tecle Enter: ");
+        std::io::Write::flush(&mut std::io::stdout())?;
+        rpassword::read_password()?
     } else {
         let mut line = String::new();
         std::io::stdin().lock().read_line(&mut line)?;
