@@ -1,22 +1,25 @@
 # gateway
 
-Entrada compartilhada dos projetos em `srv-local`: o túnel `mysrv` da Cloudflare (`myptr.cc`, `*.myptr.cc`) chega ao nginx, que encaminha pelo subdomínio.
+Entrada compartilhada das instâncias: o túnel `mysrv` da Cloudflare (`myptr.cc`, `*.myptr.cc`) chega ao nginx, que encaminha pelo subdomínio.
 
-| Subdomínio | Projeto | Upstream |
-|---|---|---|
-| `openlift.myptr.cc` | [`../openlift-backend`](../openlift-backend) | `openlift-api:8000` |
-| qualquer outro, inclusive `myptr.cc` | — | 404 |
-
-Suba o gateway primeiro: ele cria a rede `srv-local`, que os projetos usam.
-
-```bash
-docker compose up -d
-docker compose exec nginx nginx -s reload   # depois de mudar algo em sites/
+```
+Internet → Cloudflare → cloudflared → nginx:80 → <alias>:<porta> na rede srv-local
 ```
 
-## Adicionar um projeto
+O gateway sobe antes de qualquer instância (`kind = "gateway"` no [`srv.toml`](srv.toml)) e cria a rede `srv-local`.
 
-1. No compose do projeto, ligue o serviço web à rede `srv-local` com um alias único:
+## Sites
+
+| Arquivo em `sites/` | Origem |
+|---|---|
+| `00-default.conf` | Escrito à mão: 404 para hosts sem site, resolver do Docker e `map` de WebSocket. |
+| `<instância>.conf` | **Gerado** pelo srv-local a partir do `[route]` de cada instância ligada. Começa com `# gerado pelo srv-local`; não edite. |
+
+Ligar, desligar ou mudar a rota de uma instância regenera os sites e recarrega o nginx. Uma instância desligada some do gateway: o subdomínio dela passa a dar 404.
+
+## Publicar uma instância
+
+1. No `compose.yaml` da instância, ligue o serviço web à rede `srv-local` com um alias único:
    ```yaml
    services:
      web:
@@ -28,5 +31,12 @@ docker compose exec nginx nginx -s reload   # depois de mudar algo em sites/
      srv-local:
        external: true
    ```
-2. Crie `sites/meuprojeto.conf` com `server_name meuprojeto.myptr.cc;` e `proxy_pass` para `http://meuprojeto-web:<porta>` (copie o `openlift.conf`).
-3. Recarregue o nginx. O `*.myptr.cc` já cobre o subdomínio novo, sem mexer no painel da Cloudflare.
+2. No `srv.toml` da instância:
+   ```toml
+   [route]
+   subdomain = "meuprojeto"          # meuprojeto.myptr.cc
+   upstream = "meuprojeto-web:8080"  # alias:porta na rede srv-local
+   ```
+3. O app (ou `srvctl sync`) gera o site e recarrega o nginx. O `*.myptr.cc` já cobre o subdomínio novo, sem mexer no painel da Cloudflare.
+
+A instância criada pelo app já sai com esses dois passos prontos.
