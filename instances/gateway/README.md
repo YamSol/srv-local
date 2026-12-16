@@ -1,6 +1,6 @@
 # gateway
 
-Entrada compartilhada das instâncias: o túnel `mysrv` da Cloudflare (`myptr.cc`, `*.myptr.cc`) chega ao nginx, que encaminha pelo subdomínio.
+Entrada compartilhada das instâncias: o túnel `srv` da Cloudflare chega ao nginx, que encaminha pelo subdomínio. Túnel, rotas e DNS são criados pelo srv-local pela API ([Cloudflare sem painel](../../README.md#cloudflare-sem-painel)).
 
 ```
 Internet → Cloudflare → cloudflared → nginx:80 → <alias>:<porta> na rede srv-local
@@ -37,6 +37,6 @@ Ligar, desligar ou mudar a rota de uma instância regenera os sites e recarrega 
    subdomain = "meuprojeto"          # meuprojeto.myptr.cc
    upstream = "meuprojeto-web:8080"  # alias:porta na rede srv-local
    ```
-3. O app (ou `srvctl sync`) gera o site e recarrega o nginx. O `*.myptr.cc` já cobre o subdomínio novo, sem mexer no painel da Cloudflare.
+3. O app (ou `srvctl sync`) gera o site, recarrega o nginx e, com o API token conectado, cria a rota no túnel e o CNAME `meuprojeto.myptr.cc`. Nada de painel da Cloudflare.
 
 A instância criada pelo app já sai com esses dois passos prontos.

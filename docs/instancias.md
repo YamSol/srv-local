@@ -37,7 +37,9 @@ kind = "gateway"
 order = 0
 
 [gateway]
-domain = "myptr.cc"
+domain = "myptr.cc"          # cada instância vira <subdomínio>.myptr.cc
+tunnel = "srv"               # túnel da Cloudflare (criado se não existir)
+origin = "http://nginx:80"   # para onde o túnel manda
 ```
 
 Campos desconhecidos são erro: um `enable = true` com erro de digitação não passa em silêncio. Uma instância com erro aparece como aviso e não impede as outras.

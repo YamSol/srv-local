@@ -9,6 +9,8 @@ src/
 ├── manifest.rs      srv.toml
 ├── instance.rs      descoberta das instâncias em ordem de boot
 ├── gateway.rs       sites do nginx gerados a partir das rotas
+├── cloudflare.rs    túnel, rotas e DNS pela API da Cloudflare
+├── secret.rs        tokens no Gerenciador de Credenciais do Windows
 ├── docker.rs        docker / docker compose pelo CLI, sem console
 ├── scaffold.rs      criação e arquivamento de instâncias
 ├── manager.rs       operações de alto nível (boot, subir, ligar, criar…)
@@ -36,3 +38,5 @@ src/
 **Nada bloqueia a interface.** Operações rodam numa fila em outra thread, uma de cada vez; outra thread lê o estado do Docker (4 s com o painel aberto, 20 s na bandeja). As duas acordam a janela e a bandeja quando algo muda.
 
 **Visual próprio.** IBM Plex Mono embutida, paleta âmbar sobre quase preto, linhas de 1 px, nada arredondado. O ícone é desenhado em código e muda o LED conforme o estado.
+
+**Cloudflare pela API, segredos fora de arquivo.** O API token e o token do túnel ficam no Gerenciador de Credenciais do Windows, não no repositório nem no `.env`. A sincronização é idempotente: compara as rotas do túnel e o DNS com as instâncias publicadas e só muda a diferença. Ela roda junto com a geração dos sites; uma falha da API vira aviso para não segurar o boot, e o gateway sobe com o último token do túnel guardado.
