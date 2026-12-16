@@ -10,6 +10,7 @@
 //! `SRV_LOCAL_SNAPSHOT_SELECT=<instância>` escolhe a instância selecionada e
 //! `SRV_LOCAL_SNAPSHOT_VIEW=new` mostra o formulário de criação e
 //! `SRV_LOCAL_SNAPSHOT_VIEW=cloudflare` a conexão com a Cloudflare.
+//! `SRV_LOCAL_SNAPSHOT_UPDATE=<versão>` finge que há essa versão nova.
 
 use std::cell::Cell;
 use std::path::Path;
@@ -20,7 +21,7 @@ use anyhow::{Context, Result};
 use eframe::egui::ColorImage;
 
 use super::Shell;
-use super::backend::Backend;
+use super::backend::{AppUpdate, Backend};
 use super::window::{self, Snapshot};
 
 pub fn snapshot(path: &Path) -> Result<()> {
@@ -29,6 +30,12 @@ pub fn snapshot(path: &Path) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     while backend.state().last_refresh.is_none() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
+    }
+    if let Ok(version) = std::env::var("SRV_LOCAL_SNAPSHOT_UPDATE") {
+        backend.state().app_update = AppUpdate::Available {
+            version,
+            info: Box::default(),
+        };
     }
     let (_tx, commands) = std::sync::mpsc::channel();
     let shell = Rc::new(Shell {

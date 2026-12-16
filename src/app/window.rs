@@ -259,6 +259,7 @@ impl Window {
     fn header(&mut self, ui: &mut Ui) {
         let s = self.shell.backend.state();
         let time = ui.input(|i| i.time);
+        let mut install_update = false;
         ui.horizontal_centered(|ui| {
             ui.label(
                 RichText::new("SRV-LOCAL")
@@ -270,6 +271,22 @@ impl Window {
                     .font(theme::mono(11.0))
                     .color(TEXT_DIM),
             );
+            // Versão nova: etiqueta âmbar cheia, como um aviso no painel do rack.
+            if let Some(version) = s.app_update.available() {
+                install_update = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(format!(" ▲ {version} · ATUALIZAR "))
+                                .font(theme::strong(11.0))
+                                .color(BG)
+                                .background_color(AMBER),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_text("Baixa a versão nova e reabre o app. Os containers continuam.")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked();
+            }
             divider(ui);
             if let Some(domain) = s
                 .statuses
@@ -324,6 +341,10 @@ impl Window {
                 }
             });
         });
+        drop(s);
+        if install_update {
+            self.shell.backend.submit(Job::InstallAppUpdate);
+        }
     }
 
     // ---------------------------------------------------------------- console
