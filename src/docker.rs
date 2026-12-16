@@ -144,11 +144,21 @@ pub fn ensure_engine(timeout: Duration, sink: Sink) -> Result<()> {
 #[derive(Debug, Clone)]
 pub struct Compose {
     file: PathBuf,
+    env: Vec<(String, String)>,
 }
 
 impl Compose {
     pub fn new(file: impl Into<PathBuf>) -> Self {
-        Self { file: file.into() }
+        Self {
+            file: file.into(),
+            env: Vec::new(),
+        }
+    }
+
+    /// Variável de ambiente para o `docker compose`; vale mais que o `.env`.
+    pub fn with_env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
     }
 
     /// `docker compose -f <arquivo> <args…>`.
@@ -159,6 +169,7 @@ impl Compose {
     {
         let mut cmd = docker();
         cmd.arg("compose").arg("-f").arg(&self.file).args(args);
+        cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
         if let Some(dir) = self.file.parent() {
             cmd.current_dir(dir);
         }
