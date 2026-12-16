@@ -8,6 +8,7 @@
 //! - [`docker`]: chamadas ao `docker` e ao `docker compose`;
 //! - [`scaffold`]: criação e arquivamento de instâncias;
 //! - [`manager`]: as operações que o app e o `srvctl` oferecem;
+//! - [`secret`]: segredos no Gerenciador de Credenciais do Windows;
 //! - [`journal`]: log em arquivo.
 
 pub mod autostart;
@@ -19,6 +20,7 @@ pub mod journal;
 pub mod manager;
 pub mod manifest;
 pub mod scaffold;
+pub mod secret;
 
 /// Versão do pacote, igual à do `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
