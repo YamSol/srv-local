@@ -3,7 +3,7 @@
 # Log: %LOCALAPPDATA%\srv-local\start.log
 
 $root = Split-Path -Parent $PSScriptRoot
-$projects = 'gateway', 'openlift-backend'   # gateway primeiro: cria a rede srv-local
+$projects = 'gateway' #, 'openlift-backend'   # gateway primeiro: cria a rede srv-local
 
 $log = Join-Path $env:LOCALAPPDATA 'srv-local\start.log'
 New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null
