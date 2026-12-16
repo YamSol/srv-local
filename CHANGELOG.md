@@ -4,6 +4,17 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Adicionado
+- Domínio escolhido pelo usuário a partir das zonas da Cloudflare: ao conectar, o srv-local lista as zonas que o token enxerga; com uma só, ela vira o domínio; com várias, você escolhe na tela **Cloudflare** do painel ou com `srvctl domain set <zona>`; sem nenhuma, a conexão é recusada explicando a permissão que falta.
+- `srvctl cloudflare zones` lista as zonas do token (as que não estão ativas aparecem marcadas) e `srvctl domain [show|set <zona>|clear]` mostra, escolhe ou tira o domínio.
+- Trocar de domínio recria sites, rotas do túnel e DNS no novo e apaga só os registros antigos marcados como `gerenciado pelo srv-local`.
+
+### Mudado
+- O domínio sai do repositório e vai para `%APPDATA%\srv-local\config.toml`; `[gateway]` no `srv.toml` do gateway fica opcional. Um `[gateway] domain` antigo ainda vale enquanto o `config.toml` não tem domínio e migra para ele na primeira gravação.
+- Sem domínio escolhido, o gateway sobe só o nginx (sem o túnel), a sincronização com a Cloudflare só avisa e o cabeçalho do painel mostra **DOMÍNIO · ESCOLHER**.
+- A documentação usa `exemplo.com` nos exemplos.
+- Quem já usava: o `srv.toml` do gateway no repositório não traz mais domínio. Se o seu veio do repositório, escolha o domínio de novo depois de atualizar (tela **Cloudflare** ou `srvctl domain set <zona>`); os registros e rotas existentes continuam valendo.
+
 ### Corrigido
 - `tools/install.ps1` travava: o Setup do Velopack para quando recebe argumentos para o app. Agora ele roda o Setup só com `--silent` e abre o app na bandeja depois.
 
@@ -31,7 +42,7 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 ## [0.2.0] - 2026-12-16
 
 ### Mudado
-- Cada instância publicada ganha o próprio hostname (`<sub>.myptr.cc`) em vez de depender de um curinga; `[gateway]` aceita `tunnel` e `origin`.
+- Cada instância publicada ganha o próprio hostname (`<sub>.<domínio>`) em vez de depender de um curinga; `[gateway]` aceita `tunnel` e `origin`.
 
 ### Adicionado
 - Cloudflare pela API: com `srvctl cloudflare login` (ou a tela **Cloudflare** do painel), o srv-local cria o túnel, as rotas e um CNAME por instância e passa o token do túnel ao `cloudflared`, sem painel nem `.env`.

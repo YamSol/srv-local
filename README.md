@@ -1,9 +1,9 @@
 # srv-local
 
-Servidor de casa: projetos em Docker Compose expostos pela Cloudflare em subdomínios de `myptr.cc`, gerenciados por um app em Rust que fica na bandeja do Windows.
+Servidor de casa: projetos em Docker Compose expostos pela Cloudflare em subdomínios do seu domínio (nos exemplos, `exemplo.com`), gerenciados por um app em Rust que fica na bandeja do Windows.
 
 ```
-Internet → Cloudflare (<sub>.myptr.cc) → cloudflared → nginx → instância
+Internet → Cloudflare (<sub>.exemplo.com) → cloudflared → nginx → instância
 ```
 
 O app substitui o que antes era feito à mão: ligar o Docker no login, subir os projetos em ordem, escrever o site do nginx de cada subdomínio, atualizar imagens, olhar logs e criar projetos novos.
@@ -16,13 +16,14 @@ O app substitui o que antes era feito à mão: ligar o Docker no login, subir os
 | **`srv.toml`** | O que o app sabe da instância: descrição, se está ligada, ordem de subida e a rota opcional. Veja [docs/instancias.md](docs/instancias.md). |
 | **Gateway** | A instância [`gateway`](instances/gateway/) (cloudflared + nginx). Sobe primeiro e cria a rede `srv-local`. |
 | **Ligada** | Sobe no login e, se tiver `[route]`, ganha site no gateway. Desligada fica parada e fora do gateway. |
+| **Domínio** | O domínio-base dos subdomínios, escolhido entre as zonas da sua conta Cloudflare e guardado no `config.toml` do usuário, não no repositório. Veja [Domínio](#domínio). |
 
 Instâncias hoje:
 
 | Instância | O que é | Endereço | Ligada |
 |---|---|---|---|
-| [`gateway`](instances/gateway/) | Túnel Cloudflare + nginx | `<sub>.myptr.cc` | sim |
-| [`openlift-backend`](instances/openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | https://openlift.myptr.cc | sim |
+| [`gateway`](instances/gateway/) | Túnel Cloudflare + nginx | `<sub>.<domínio>` | sim |
+| [`openlift-backend`](instances/openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | `https://openlift.<domínio>` | sim |
 
 ## O app
 
@@ -57,16 +58,19 @@ srvctl sync                       # regenera os sites, recarrega o nginx e sincr
 srvctl boot                       # o que roda no login
 srvctl root                       # mostra de onde vêm as instâncias
 srvctl root C:\caminho\instances  # grava a pasta no config.toml
+srvctl domain                     # mostra o domínio em uso
+srvctl domain set exemplo.com     # escolhe o domínio (uma zona do token) e sincroniza
 ```
 
 Tudo que o `srvctl` e o app fazem vai para `%LOCALAPPDATA%\srv-local\srv-local.log`.
 
 ## Cloudflare sem painel
 
-O srv-local cuida do lado Cloudflare pela API: cria o túnel (`[gateway] tunnel`, padrão `srv`) se não existir, deixa as rotas dele iguais às instâncias publicadas, cria o CNAME `<sub>.myptr.cc` de cada uma e passa o token do túnel ao `cloudflared`. Só é preciso um API token, uma vez:
+O srv-local cuida do lado Cloudflare pela API: cria o túnel (`[gateway] tunnel`, padrão `srv`) se não existir, deixa as rotas dele iguais às instâncias publicadas, cria o CNAME `<sub>.exemplo.com` de cada uma e passa o token do túnel ao `cloudflared`. Só é preciso um API token, uma vez:
 
 ```powershell
 srvctl cloudflare login     # pede o token sem mostrar; guarda no Gerenciador de Credenciais
+srvctl cloudflare zones     # zonas (domínios) que o token enxerga; ● marca a em uso
 srvctl cloudflare sync      # cria/ajusta túnel, rotas e DNS agora
 srvctl cloudflare status    # há token? há token do túnel guardado?
 srvctl cloudflare logout
@@ -76,11 +80,31 @@ Ou no painel: **CLOUDFLARE · CONECTAR** no topo.
 
 ![Tela de conexão com a Cloudflare](docs/img/cloudflare.png)
 
-Permissões do token (em [API Tokens](https://dash.cloudflare.com/profile/api-tokens)): **Conta → Cloudflare Tunnel → Editar**, **Zona → DNS → Editar** e **Zona → Zona → Ler**. `CLOUDFLARE_API_TOKEN` no ambiente tem prioridade sobre o token guardado.
+Permissões do token (em [API Tokens](https://dash.cloudflare.com/profile/api-tokens)): **Conta → Cloudflare Tunnel → Editar**, **Zona → DNS → Editar** e **Zona → Zona → Ler**, com a zona do seu domínio incluída em *Recursos de zona*. `CLOUDFLARE_API_TOKEN` no ambiente tem prioridade sobre o token guardado.
+
+### Domínio
+
+O domínio não vem no repositório: cada um usa o seu. Ao conectar, o srv-local lista as zonas que o token enxerga:
+
+| Zonas no token | O que acontece |
+|---|---|
+| **nenhuma** | A conexão é recusada com o motivo: falta **Zona → Zona → Ler** e **Zona → DNS → Editar** na zona do seu domínio. |
+| **uma** | Ela vira o domínio sozinha. |
+| **várias** | Você escolhe: na tela **Cloudflare** do painel (clique na zona; o LED âmbar marca a em uso) ou com `srvctl domain set exemplo.com`. |
+
+![Tela da Cloudflare com as zonas do token e a em uso acesa](docs/img/zonas.png)
+
+Zonas que ainda não estão ativas na Cloudflare (`pending`, por exemplo) aparecem marcadas; dá para escolher, mas o DNS só responde quando a zona ativar. `srvctl domain set` também aceita um subdomínio de uma zona (`srv.exemplo.com`), e aí as instâncias viram `<sub>.srv.exemplo.com` (lembre do limite de um nível do certificado grátis, abaixo).
+
+O domínio fica em `%APPDATA%\srv-local\config.toml` (`domain = "exemplo.com"`). Instalações antigas tinham `[gateway] domain` no `srv.toml` do gateway: ele ainda vale enquanto o `config.toml` não tem domínio, e é copiado para lá na primeira gravação.
+
+**Trocar de domínio** recria tudo no novo: os sites do nginx, as rotas do túnel e os CNAME. Na sincronização seguinte, os registros do domínio antigo com o comentário `gerenciado pelo srv-local` são apagados; os outros ficam.
+
+**Sem domínio escolhido**, nada é publicado: o gateway sobe só o nginx (sem o túnel), a sincronização com a Cloudflare não faz nada além de avisar e o cabeçalho do painel mostra **DOMÍNIO · ESCOLHER**.
 
 Daí em diante, ligar, desligar, criar ou remover uma instância já publica ou tira o endereço dela. Detalhes:
 
-- **Um nome por instância, sem curinga.** O certificado grátis da Cloudflare cobre só um nível (`openlift.myptr.cc` sim, `openlift.srv.myptr.cc` não).
+- **Um nome por instância, sem curinga.** O certificado grátis da Cloudflare cobre só um nível (`blog.exemplo.com` sim, `blog.srv.exemplo.com` não).
 - **O túnel é do srv-local.** As rotas dele são reescritas a cada sincronização; rotas criadas à mão no painel somem.
 - **DNS com cuidado.** O srv-local só apaga registros com o comentário `gerenciado pelo srv-local`. CNAME de outro túnel é reapontado; qualquer outro registro com o mesmo nome vira erro, sem mexer.
 - **Sem internet no boot**, o gateway sobe com o token do túnel guardado da última vez. Sem API token, vale o `TUNNEL_TOKEN` do `instances/gateway/.env`, como antes.

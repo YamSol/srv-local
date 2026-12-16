@@ -5,7 +5,7 @@ Um crate, uma biblioteca e dois executáveis.
 ```
 src/
 ├── lib.rs           núcleo compartilhado
-├── config.rs        pasta de instâncias e pasta de dados do app
+├── config.rs        pasta de instâncias, domínio e pasta de dados do app
 ├── manifest.rs      srv.toml
 ├── instance.rs      descoberta das instâncias em ordem de boot
 ├── gateway.rs       sites do nginx gerados a partir das rotas
@@ -26,7 +26,7 @@ src/
 
 **Docker pelo CLI, não pela API.** O app chama `docker compose` como se fazia à mão. Assim `.env`, `pull_policy`, `depends_on`, healthchecks e o `name:` de cada compose valem sem reimplementar nada, e qualquer coisa que o app faça pode ser repetida no terminal. Os processos rodam com `CREATE_NO_WINDOW` para não piscar console.
 
-**Estado em arquivos, não em banco.** A verdade é o que está em `instances/`: `compose.yaml` e `srv.toml` versionados no git, `.env` fora dele. O app não guarda estado próprio além do `config.toml` (onde fica a pasta de instâncias) e do log.
+**Estado em arquivos, não em banco.** A verdade é o que está em `instances/`: `compose.yaml` e `srv.toml` versionados no git, `.env` fora dele. O app não guarda estado próprio além do `config.toml` (a pasta de instâncias, o domínio escolhido e os domínios antigos ainda por limpar) e do log. O domínio fica fora do repositório de propósito: é de quem usa, não do projeto.
 
 **Sites gerados com marcador.** Os `.conf` gerados começam com `# gerado pelo srv-local`. O app só apaga ou sobrescreve arquivos com o marcador; os escritos à mão ficam intactos, e um arquivo à mão com o nome de um que seria gerado é erro, não sobrescrita.
 
@@ -40,6 +40,6 @@ src/
 
 **Visual próprio.** IBM Plex Mono embutida, paleta âmbar sobre quase preto, linhas de 1 px, nada arredondado. O ícone é desenhado em código e muda o LED conforme o estado.
 
-**Cloudflare pela API, segredos fora de arquivo.** O API token e o token do túnel ficam no Gerenciador de Credenciais do Windows, não no repositório nem no `.env`. A sincronização é idempotente: compara as rotas do túnel e o DNS com as instâncias publicadas e só muda a diferença. Ela roda junto com a geração dos sites; uma falha da API vira aviso para não segurar o boot, e o gateway sobe com o último token do túnel guardado.
+**Cloudflare pela API, segredos fora de arquivo.** O API token e o token do túnel ficam no Gerenciador de Credenciais do Windows, não no repositório nem no `.env`. A sincronização é idempotente: compara as rotas do túnel e o DNS com as instâncias publicadas e só muda a diferença. Ela roda junto com a geração dos sites; uma falha da API vira aviso para não segurar o boot, e o gateway sobe com o último token do túnel guardado. O domínio sai das zonas que o token enxerga (`cloudflare::choose_zone`), e a troca de domínio é planejada por funções puras e testadas, como o resto do DNS: `plan_dns` acerta a zona atual e `plan_cleanup` apaga, na zona antiga, só os registros com o comentário do srv-local.
 
 **Instalador e atualização pelo Velopack.** A release traz um `Setup.exe` do [Velopack](https://velopack.io): instala por usuário em `%LOCALAPPDATA%\SrvLocal\current`, sem admin, com atalhos e desinstalador. O `srv-local.exe` chama `VelopackApp::build().run()` antes de tudo, e é ali que rodam os ganchos de instalação (ligar o autostart) e desinstalação (desligar). O app lê o feed `releases.win.json` das releases públicas do GitHub, baixa o pacote (delta quando a release anterior também é do Velopack) e reinicia pelo `Update.exe`. Os containers não dependem do processo do app, então atualizar não derruba nada. Fora de uma instalação do Setup (`cargo run`, zip solto), a atualização só responde "não instalado".
