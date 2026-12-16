@@ -25,6 +25,16 @@ use super::icon::Led;
 /// Linhas guardadas no console da janela.
 const CONSOLE_LINES: usize = 400;
 
+/// Texto secreto: o `Debug` não mostra o valor.
+#[derive(Clone)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(***)")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Job {
     Boot,
@@ -34,10 +44,16 @@ pub enum Job {
     Update(String),
     SetEnabled(String, bool),
     Create(NewInstance),
-    Remove { name: String, volumes: bool },
+    Remove {
+        name: String,
+        volumes: bool,
+    },
     Sync,
     Logs(String),
     SetRoot(PathBuf),
+    /// Confere e guarda o API token da Cloudflare, depois sincroniza.
+    CloudflareLogin(Secret),
+    CloudflareLogout,
 }
 
 impl Job {
@@ -55,6 +71,8 @@ impl Job {
             Job::Sync => "sincronizar gateway".into(),
             Job::Logs(n) => format!("logs de {n}"),
             Job::SetRoot(_) => "trocar pasta de instâncias".into(),
+            Job::CloudflareLogin(_) => "conectar a Cloudflare".into(),
+            Job::CloudflareLogout => "desconectar a Cloudflare".into(),
         }
     }
 }
@@ -99,6 +117,8 @@ pub struct Shared {
     pub created: Option<String>,
     /// A janela está aberta: o estado é atualizado mais vezes.
     pub window_open: bool,
+    /// Há API token da Cloudflare guardado (ou na variável de ambiente).
+    pub cloudflare: bool,
 }
 
 impl Shared {
@@ -253,8 +273,10 @@ impl Backend {
     pub fn refresh(&self) {
         let engine = docker::engine_ready();
         let result = self.manager().map(|m| m.statuses());
+        let cloudflare = srv_local::cloudflare::api_token().is_ok_and(|t| t.is_some());
         let mut s = self.state();
         s.engine = Some(engine);
+        s.cloudflare = cloudflare;
         s.last_refresh = Some(Instant::now());
         match result {
             Some(Ok((statuses, problems))) => {
@@ -309,6 +331,10 @@ impl Backend {
             self.load_root();
             return Ok(());
         }
+        if let Job::CloudflareLogout = job {
+            srv_local::cloudflare::logout()?;
+            return Ok(());
+        }
         let m = self
             .manager()
             .ok_or_else(|| anyhow::anyhow!("pasta de instâncias não definida"))?;
@@ -346,7 +372,13 @@ impl Backend {
                 });
                 Ok(())
             }
-            Job::SetRoot(_) => unreachable!("tratado acima"),
+            Job::CloudflareLogin(token) => {
+                srv_local::cloudflare::login(&token.0)?;
+                sink("» token conferido e guardado no Gerenciador de Credenciais");
+                m.sync_cloudflare(&m.inventory()?, true, &mut sink)?;
+                m.sync_sites(&m.inventory()?, true, &mut sink)
+            }
+            Job::SetRoot(_) | Job::CloudflareLogout => unreachable!("tratado acima"),
         }
     }
 }
