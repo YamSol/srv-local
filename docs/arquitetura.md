@@ -14,6 +14,8 @@ src/
 ├── manager.rs       operações de alto nível (boot, subir, ligar, criar…)
 ├── journal.rs       log em %LOCALAPPDATA%\srv-local\srv-local.log
 ├── main.rs          srv-local.exe: app de bandeja
+├── app/             bandeja (tray.rs), painel (window.rs), fila de trabalhos (backend.rs),
+│                    tema (theme.rs), ícone desenhado (icon.rs), cópia única (single.rs)
 └── bin/srvctl.rs    srvctl.exe: linha de comando
 ```
 
@@ -28,3 +30,9 @@ src/
 **Remover não apaga.** Remover uma instância move a pasta para `_removidas/`. Volumes do Docker só são apagados quando se pede explicitamente.
 
 **Dois executáveis.** `srv-local.exe` usa o subsistema `windows` (sem console) para poder subir no login só na bandeja; `srvctl.exe` é um programa de console comum. Os dois passam pelo mesmo `Manager`.
+
+**Bandeja sem janela.** A thread principal alterna entre um laço de mensagens do Win32 (só o ícone, nenhuma janela criada) e o `eframe` com o painel aberto. Assim o login não pisca janela nenhuma, e fechar o painel libera a janela de verdade em vez de só escondê-la.
+
+**Nada bloqueia a interface.** Operações rodam numa fila em outra thread, uma de cada vez; outra thread lê o estado do Docker (4 s com o painel aberto, 20 s na bandeja). As duas acordam a janela e a bandeja quando algo muda.
+
+**Visual próprio.** IBM Plex Mono embutida, paleta âmbar sobre quase preto, linhas de 1 px, nada arredondado. O ícone é desenhado em código e muda o LED conforme o estado.
