@@ -2,8 +2,11 @@
 #
 #   git tag v0.1.0 && git push origin v0.1.0
 #
-# Anexa srv-local-<versão>-windows-x64.zip (srv-local.exe, srvctl.exe,
-# README, CHANGELOG e licença da fonte) e o SHA-256 dele.
+# Anexa:
+# - SrvLocal-win-Setup.exe: o instalador (Velopack), com atalhos e desinstalador;
+# - releases.win.json e os .nupkg: o feed que o app lê para se atualizar
+#   (com delta a partir da release anterior, quando ela também é do Velopack);
+# - srv-local-<versão>-windows-x64.zip e o SHA-256: os executáveis soltos.
 name: Release
 
 on:
@@ -40,6 +43,28 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Pacote do Velopack
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $repo = "https://github.com/${{ github.repository }}"
+          $pack = New-Item -ItemType Directory dist/pack
+          Copy-Item target/release/srv-local.exe, target/release/srvctl.exe, README.md, CHANGELOG.md $pack
+          Copy-Item assets/fonts/OFL.txt "$pack/OFL-IBM-Plex-Mono.txt"
+          dotnet tool install -g vpk --version 1.2.161
+          # A release anterior, para gerar o delta. Na primeira do Velopack não há.
+          vpk download github --repoUrl $repo --token $env:GH_TOKEN -o dist/releases
+          if ($LASTEXITCODE -ne 0) { Write-Host 'Sem release anterior do Velopack.'; $global:LASTEXITCODE = 0 }
+          vpk pack -u SrvLocal -v $version -p $pack -e srv-local.exe `
+            --packTitle srv-local --packAuthors 'Yam Sol' -i assets/srv-local.ico `
+            --shortcuts StartMenuRoot,Desktop -o dist/releases
+          if ($LASTEXITCODE -ne 0) { throw 'vpk pack falhou.' }
+          # Os pacotes da release anterior já estão nela; sobem só os novos.
+          Get-ChildItem dist/releases -Filter '*.nupkg' |
+            Where-Object { $_.Name -notlike "*-$version-*" } | Remove-Item
+
       - name: Empacota
         id: pack
         shell: pwsh
@@ -67,4 +92,5 @@ jobs:
           gh release create "${{ github.ref_name }}" `
             "dist/${{ steps.pack.outputs.name }}.zip" `
             "dist/${{ steps.pack.outputs.name }}.zip.sha256" `
+            (Get-ChildItem dist/releases -File).FullName `
             --title "srv-local ${{ github.ref_name }}" --notes-file dist/notes.md
