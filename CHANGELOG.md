@@ -9,6 +9,7 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 - `srv.toml` por instância, descoberta das instâncias em `instances/` e sites do nginx gerados a partir das rotas.
 - `srvctl` com `list`, `boot`, `up`, `down`, `restart`, `update`, `logs`, `enable`, `disable`, `new`, `remove`, `sync`, `root` e `open`.
 - Log em `%LOCALAPPDATA%\srv-local\srv-local.log`.
+- App de bandeja `srv-local.exe` com o painel "Rack de usina": rack de instâncias, ficha com ações, nova instância, logs e console; ícone da bandeja com LED de estado.
 - `srvctl autostart on|off|status`: sobe com o Windows pela chave `Run` do registro.
 
 ### Removido
