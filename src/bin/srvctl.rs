@@ -100,6 +100,18 @@ enum Cmd {
     Root { path: Option<PathBuf> },
     /// Abre a pasta de uma instância (ou a raiz) no Explorer.
     Open { name: Option<String> },
+    /// Liga, desliga ou mostra o app subindo com o Windows (só na bandeja).
+    Autostart {
+        #[arg(value_enum, default_value_t = Toggle::Status)]
+        action: Toggle,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Toggle {
+    On,
+    Off,
+    Status,
 }
 
 fn main() -> ExitCode {
@@ -128,8 +140,10 @@ fn print(line: &str) {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    if let Cmd::Root { path } = &cli.command {
-        return root(path.as_deref());
+    match &cli.command {
+        Cmd::Root { path } => return root(path.as_deref()),
+        Cmd::Autostart { action } => return autostart(*action),
+        _ => {}
     }
     let m = manager(cli.root)?;
     let mut sink = print;
@@ -180,7 +194,7 @@ fn run(cli: Cli) -> Result<()> {
             };
             open::that_detached(&dir).with_context(|| format!("abrindo {}", dir.display()))
         }
-        Cmd::Root { .. } => unreachable!("tratado acima"),
+        Cmd::Root { .. } | Cmd::Autostart { .. } => unreachable!("tratado acima"),
     }
 }
 
@@ -199,6 +213,37 @@ fn root(path: Option<&std::path::Path>) -> Result<()> {
             let (root, source) = config::resolve_root(&Config::load()?)?;
             println!("{}  ({source})", root.display());
         }
+    }
+    Ok(())
+}
+
+fn autostart(action: Toggle) -> Result<()> {
+    use srv_local::autostart::{self, State};
+    let exe = autostart::app_exe()?;
+    match action {
+        Toggle::On => {
+            autostart::enable(&exe)?;
+            print(&format!(
+                "autostart ligado: {}",
+                autostart::command_for(&exe)
+            ));
+        }
+        Toggle::Off => {
+            autostart::disable()?;
+            print("autostart desligado");
+        }
+        Toggle::Status => {}
+    }
+    match autostart::state(&exe)? {
+        State::On => println!("sobe com o Windows: {}", autostart::command_for(&exe)),
+        State::Off => println!("não sobe com o Windows"),
+        State::Elsewhere(cmd) => println!("sobe com o Windows, mas por outro executável: {cmd}"),
+    }
+    if let Some(lnk) = autostart::legacy_shortcut() {
+        println!(
+            "atalho antigo ainda existe: {} (some com `srvctl autostart on`)",
+            lnk.display()
+        );
     }
     Ok(())
 }
