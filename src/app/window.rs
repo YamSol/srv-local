@@ -13,7 +13,7 @@ use srv_local::manager::{Health, Status};
 use srv_local::scaffold::NewInstance;
 
 use super::Shell;
-use super::backend::{Job, LineKind};
+use super::backend::{Job, LineKind, Secret};
 use super::icon::{self, Led};
 use super::theme::{self, AMBER, AMBER_DIM, BG, LINE, PANEL, RAISED, RED, TEXT, TEXT_DIM};
 
@@ -27,7 +27,8 @@ pub fn run(shell: &Rc<Shell>) -> eframe::Result<()> {
 pub struct Snapshot {
     pub path: std::path::PathBuf,
     pub select: Option<String>,
-    pub new_form: bool,
+    /// `new` (formulário de criação), `cloudflare` ou vazio (ficha).
+    pub view: String,
 }
 
 pub fn open(shell: &Rc<Shell>, snapshot: Option<Snapshot>) -> eframe::Result<()> {
@@ -63,7 +64,10 @@ pub fn open(shell: &Rc<Shell>, snapshot: Option<Snapshot>) -> eframe::Result<()>
             let mut window = Window::new(shell);
             if let Some(snap) = snapshot {
                 window.selected = snap.select.clone();
-                if snap.new_form {
+                if snap.view == "cloudflare" {
+                    window.view = View::Cloudflare;
+                }
+                if snap.view == "new" {
                     window.view = View::New;
                     window.form = NewForm {
                         name: "blog".into(),
@@ -86,6 +90,7 @@ enum View {
     Instance,
     Logs,
     New,
+    Cloudflare,
 }
 
 #[derive(Default)]
@@ -106,6 +111,8 @@ struct Window {
     form_error: Option<String>,
     confirm_remove: Option<(String, bool)>,
     root_input: String,
+    /// Token da Cloudflare sendo digitado; limpo ao enviar.
+    cf_token: String,
     /// Modo snapshot e quantos quadros já foram desenhados.
     snapshot: Option<(Snapshot, u32)>,
     snapshot_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -124,6 +131,7 @@ impl Window {
             form_error: None,
             confirm_remove: None,
             root_input: String::new(),
+            cf_token: String::new(),
             snapshot: None,
             snapshot_done: Default::default(),
         }
@@ -202,6 +210,7 @@ impl eframe::App for Window {
             .show(ui, |ui| match self.view {
                 View::New => self.new_form(ui),
                 View::Logs => self.logs(ui),
+                View::Cloudflare => self.cloudflare(ui),
                 View::Instance => self.detail(ui),
             });
 
@@ -275,6 +284,27 @@ impl Window {
                 };
                 ui.label(RichText::new(label).font(theme::strong(11.5)).color(TEXT));
                 led_dot(ui, led, false, time);
+                divider(ui);
+                let (cf_led, cf_label) = if s.cloudflare {
+                    (AMBER, "CLOUDFLARE")
+                } else {
+                    (TEXT_DIM, "CLOUDFLARE · CONECTAR")
+                };
+                let clicked = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(cf_label)
+                                .font(theme::strong(11.5))
+                                .color(TEXT),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked();
+                led_dot(ui, cf_led, false, time);
+                if clicked {
+                    self.view = View::Cloudflare;
+                }
                 if let Some(busy) = &s.busy {
                     divider(ui);
                     let queued = if s.queued > 0 {
@@ -779,6 +809,77 @@ impl Window {
             if flat_button(ui, "CANCELAR", Tone::Plain).clicked() {
                 self.view = View::Instance;
                 self.form_error = None;
+            }
+        });
+    }
+
+    fn cloudflare(&mut self, ui: &mut Ui) {
+        let connected = self.shell.backend.state().cloudflare;
+        ui.label(
+            RichText::new("CLOUDFLARE")
+                .font(theme::strong(20.0))
+                .color(TEXT),
+        );
+        ui.label(
+            RichText::new(
+                "Com um API token, o srv-local cria o túnel, as rotas e o DNS de cada \
+                 instância sozinho e passa o token do túnel ao cloudflared. Nada de \
+                 painel nem de .env.",
+            )
+            .font(theme::mono(12.0))
+            .color(TEXT_DIM),
+        );
+        ui.add_space(12.0);
+        rule(ui);
+        ui.add_space(12.0);
+        if connected {
+            ui.horizontal(|ui| {
+                led_dot(ui, AMBER, false, 0.0);
+                ui.label(
+                    RichText::new("TOKEN GUARDADO NO GERENCIADOR DE CREDENCIAIS")
+                        .font(theme::strong(12.0))
+                        .color(AMBER),
+                );
+            });
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if flat_button(ui, "SINCRONIZAR AGORA", Tone::Amber).clicked() {
+                    self.submit(Job::Sync);
+                }
+                if flat_button(ui, "DESCONECTAR", Tone::Red).clicked() {
+                    self.submit(Job::CloudflareLogout);
+                }
+            });
+            return;
+        }
+        caption(ui, "1 · CRIE UM API TOKEN COM");
+        ui.add_space(4.0);
+        for line in [
+            "Conta  →  Cloudflare Tunnel  →  Editar",
+            "Zona   →  DNS                →  Editar",
+            "Zona   →  Zona               →  Ler",
+        ] {
+            ui.label(RichText::new(line).font(theme::mono(12.5)).color(TEXT));
+        }
+        ui.add_space(6.0);
+        if flat_button(ui, "↗ ABRIR API TOKENS NA CLOUDFLARE", Tone::Plain).clicked() {
+            let _ = open::that_detached("https://dash.cloudflare.com/profile/api-tokens");
+        }
+        ui.add_space(16.0);
+        caption(ui, "2 · COLE O TOKEN");
+        ui.add_space(4.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut self.cf_token)
+                .password(true)
+                .hint_text("token da API")
+                .desired_width(420.0),
+        );
+        ui.add_space(12.0);
+        let ready = !self.cf_token.trim().is_empty();
+        ui.add_enabled_ui(ready, |ui| {
+            if flat_button(ui, "CONECTAR", Tone::Amber).clicked() {
+                let token = std::mem::take(&mut self.cf_token);
+                self.submit(Job::CloudflareLogin(Secret(token.trim().to_owned())));
             }
         });
     }

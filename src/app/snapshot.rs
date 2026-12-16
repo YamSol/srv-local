@@ -8,7 +8,8 @@
 //! ```
 //!
 //! `SRV_LOCAL_SNAPSHOT_SELECT=<instância>` escolhe a instância selecionada e
-//! `SRV_LOCAL_SNAPSHOT_VIEW=new` mostra o formulário de criação.
+//! `SRV_LOCAL_SNAPSHOT_VIEW=new` mostra o formulário de criação e
+//! `SRV_LOCAL_SNAPSHOT_VIEW=cloudflare` a conexão com a Cloudflare.
 
 use std::cell::Cell;
 use std::path::Path;
@@ -39,7 +40,7 @@ pub fn snapshot(path: &Path) -> Result<()> {
     let snap = Snapshot {
         path: path.to_path_buf(),
         select: std::env::var("SRV_LOCAL_SNAPSHOT_SELECT").ok(),
-        new_form: std::env::var("SRV_LOCAL_SNAPSHOT_VIEW").is_ok_and(|v| v == "new"),
+        view: std::env::var("SRV_LOCAL_SNAPSHOT_VIEW").unwrap_or_default(),
     };
     // Abre duas vezes seguidas, como a bandeja faz ao reabrir o painel.
     let rounds: u32 = std::env::var("SRV_LOCAL_SNAPSHOT_ROUNDS")
