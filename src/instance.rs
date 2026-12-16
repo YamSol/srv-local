@@ -66,13 +66,16 @@ impl Instance {
     }
 }
 
+/// Pastas que não viraram instância, com o motivo.
+pub type Problems = Vec<(PathBuf, String)>;
+
 /// Resultado da varredura: instâncias válidas e as pastas que falharam.
 #[derive(Debug, Default)]
 pub struct Inventory {
     /// Em ordem de subida: gateway primeiro, depois `order`, depois nome.
     pub instances: Vec<Instance>,
     /// Pastas com erro, para mostrar sem derrubar o resto.
-    pub problems: Vec<(PathBuf, String)>,
+    pub problems: Problems,
 }
 
 impl Inventory {
