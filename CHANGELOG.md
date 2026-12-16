@@ -4,6 +4,8 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+## [0.2.1] - 2026-12-16
+
 ### Corrigido
 - Colar (Ctrl+V) e copiar não funcionavam nos campos do painel.
 - O campo do token da Cloudflare mostra quantos caracteres recebeu e pode exibir o token.
