@@ -5,6 +5,7 @@
 //! - [`manifest`]: o `srv.toml` de cada instância;
 //! - [`instance`]: descoberta das instâncias em disco;
 //! - [`gateway`]: sites do nginx gerados a partir das rotas;
+//! - [`cloudflare`]: túnel, rotas e DNS pela API da Cloudflare;
 //! - [`docker`]: chamadas ao `docker` e ao `docker compose`;
 //! - [`scaffold`]: criação e arquivamento de instâncias;
 //! - [`manager`]: as operações que o app e o `srvctl` oferecem;
@@ -12,6 +13,7 @@
 //! - [`journal`]: log em arquivo.
 
 pub mod autostart;
+pub mod cloudflare;
 pub mod config;
 pub mod docker;
 pub mod gateway;
