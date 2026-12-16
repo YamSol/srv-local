@@ -30,6 +30,7 @@ dirs = "7.0.0"
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
 open = "5.4.5"
 png = "0.18.1"
+rpassword = "7.5.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"

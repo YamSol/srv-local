@@ -94,8 +94,11 @@ enum Cmd {
         #[arg(long)]
         volumes: bool,
     },
-    /// Regenera os sites do gateway e recarrega o nginx.
+    /// Regenera os sites do gateway, recarrega o nginx e sincroniza a Cloudflare.
     Sync,
+    /// Túnel, rotas e DNS da Cloudflare pela API.
+    #[command(subcommand)]
+    Cloudflare(CloudflareCmd),
     /// Mostra ou grava a pasta de instâncias no config.toml.
     Root { path: Option<PathBuf> },
     /// Abre a pasta de uma instância (ou a raiz) no Explorer.
@@ -105,6 +108,18 @@ enum Cmd {
         #[arg(value_enum, default_value_t = Toggle::Status)]
         action: Toggle,
     },
+}
+
+#[derive(Subcommand)]
+enum CloudflareCmd {
+    /// Guarda o API token no Gerenciador de Credenciais (pede o token; aceita pela entrada padrão).
+    Login,
+    /// Esquece o API token e o token do túnel guardados.
+    Logout,
+    /// Mostra se há API token e token do túnel guardados (sem chamar a API).
+    Status,
+    /// Cria/ajusta túnel, rotas e DNS e atualiza o token do túnel.
+    Sync,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -143,6 +158,37 @@ fn run(cli: Cli) -> Result<()> {
     match &cli.command {
         Cmd::Root { path } => return root(path.as_deref()),
         Cmd::Autostart { action } => return autostart(*action),
+        Cmd::Cloudflare(CloudflareCmd::Login) => return cloudflare_login(),
+        Cmd::Cloudflare(CloudflareCmd::Status) => {
+            use srv_local::cloudflare;
+            let source = if std::env::var(cloudflare::TOKEN_ENV).is_ok_and(|v| !v.trim().is_empty())
+            {
+                format!("da variável {}", cloudflare::TOKEN_ENV)
+            } else {
+                "do Gerenciador de Credenciais".to_owned()
+            };
+            match cloudflare::api_token()? {
+                Some(_) => println!("API token: sim ({source})"),
+                None => println!("API token: não (srvctl cloudflare login)"),
+            }
+            match cloudflare::cached_tunnel_token()? {
+                Some(_) => println!("token do túnel: guardado (o gateway usa ele)"),
+                None => println!("token do túnel: não (o gateway usa o TUNNEL_TOKEN do .env)"),
+            }
+            return Ok(());
+        }
+        Cmd::Cloudflare(CloudflareCmd::Logout) => {
+            let had = srv_local::cloudflare::logout()?;
+            println!(
+                "{}",
+                if had {
+                    "token apagado"
+                } else {
+                    "não havia token guardado"
+                }
+            );
+            return Ok(());
+        }
         _ => {}
     }
     let m = manager(cli.root)?;
@@ -194,7 +240,25 @@ fn run(cli: Cli) -> Result<()> {
             };
             open::that_detached(&dir).with_context(|| format!("abrindo {}", dir.display()))
         }
-        Cmd::Root { .. } | Cmd::Autostart { .. } => unreachable!("tratado acima"),
+        Cmd::Cloudflare(CloudflareCmd::Sync) => {
+            let report = m.sync_cloudflare(&m.inventory()?, true, &mut sink)?;
+            if let Some(r) = report {
+                println!("zona {}  túnel {}", r.zone, r.tunnel_id);
+                if r.tunnel_created {
+                    println!("túnel criado agora");
+                }
+                if !r.routes_changed {
+                    println!("rotas já estavam certas");
+                }
+                println!("token do túnel guardado; o gateway usa ele no lugar do .env");
+            }
+            Ok(())
+        }
+        Cmd::Root { .. }
+        | Cmd::Autostart { .. }
+        | Cmd::Cloudflare(CloudflareCmd::Login | CloudflareCmd::Logout | CloudflareCmd::Status) => {
+            unreachable!("tratado acima")
+        }
     }
 }
 
@@ -214,6 +278,25 @@ fn root(path: Option<&std::path::Path>) -> Result<()> {
             println!("{}  ({source})", root.display());
         }
     }
+    Ok(())
+}
+
+fn cloudflare_login() -> Result<()> {
+    use std::io::{BufRead, IsTerminal};
+    println!("Crie o token em https://dash.cloudflare.com/profile/api-tokens com:");
+    println!("  Conta → Cloudflare Tunnel → Editar");
+    println!("  Zona  → DNS → Editar");
+    println!("  Zona  → Zona → Ler");
+    let token = if std::io::stdin().is_terminal() {
+        rpassword::prompt_password("API token (não aparece na tela): ")?
+    } else {
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        line
+    };
+    srv_local::cloudflare::login(&token)?;
+    println!("Token conferido e guardado no Gerenciador de Credenciais do Windows.");
+    println!("Agora: srvctl cloudflare sync");
     Ok(())
 }
 
