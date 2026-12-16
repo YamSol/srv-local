@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use srv_local::cloudflare::Zone;
 use srv_local::config::{self, Config};
 use srv_local::docker;
 use srv_local::instance::Problems;
@@ -58,6 +59,10 @@ pub enum Job {
     CheckAppUpdate,
     /// Baixa a versão nova e reinicia o app nela.
     InstallAppUpdate,
+    /// Lista as zonas que o token enxerga (só leitura).
+    LoadZones,
+    /// Escolhe o domínio e sincroniza.
+    SetDomain(String),
 }
 
 /// Estado da atualização do próprio app.
@@ -107,6 +112,8 @@ impl Job {
             Job::CloudflareLogout => "desconectar a Cloudflare".into(),
             Job::CheckAppUpdate => "procurar atualização".into(),
             Job::InstallAppUpdate => "atualizar o srv-local".into(),
+            Job::LoadZones => "ler zonas da Cloudflare".into(),
+            Job::SetDomain(d) => format!("usar o domínio {d}"),
         }
     }
 }
@@ -157,6 +164,20 @@ pub struct Shared {
     pub app_update: AppUpdate,
     /// Domínio-base em uso; `None` enquanto nenhum foi escolhido.
     pub domain: Option<String>,
+    /// Zonas que o token enxerga; `None` enquanto não foram lidas.
+    pub zones: Option<Vec<Zone>>,
+    /// Erro da última leitura das zonas.
+    pub zones_error: Option<String>,
+    /// Estado fingido do snapshot: vale mais que o lido do disco e da API.
+    pub fake: Option<Fake>,
+}
+
+/// Cloudflare e domínio inventados para o snapshot (veja `snapshot.rs`).
+#[derive(Debug, Clone, Default)]
+pub struct Fake {
+    pub cloudflare: Option<bool>,
+    /// `Some(None)`: finge que não há domínio.
+    pub domain: Option<Option<String>>,
 }
 
 impl Shared {
@@ -331,8 +352,19 @@ impl Backend {
             .as_ref()
             .and_then(|m| m.domain().ok().flatten())
             .map(|(d, _)| d);
-        let cloudflare = srv_local::cloudflare::api_token().is_ok_and(|t| t.is_some());
+        let mut cloudflare = srv_local::cloudflare::api_token().is_ok_and(|t| t.is_some());
         let mut s = self.state();
+        let mut domain = domain;
+        if let Some(fake) = &s.fake {
+            cloudflare = fake.cloudflare.unwrap_or(cloudflare);
+            if let Some(d) = &fake.domain {
+                domain = d.clone();
+            }
+        }
+        if !cloudflare && s.fake.is_none() {
+            // O erro fica: explica por que a conexão falhou.
+            s.zones = None;
+        }
         s.engine = Some(engine);
         s.cloudflare = cloudflare;
         s.domain = domain;
@@ -412,6 +444,9 @@ impl Backend {
         }
         if let Job::CloudflareLogout = job {
             srv_local::cloudflare::logout()?;
+            let mut s = self.state();
+            s.zones = None;
+            s.zones_error = None;
             return Ok(());
         }
         if let Job::CheckAppUpdate = job {
@@ -486,7 +521,40 @@ impl Backend {
                 });
                 Ok(())
             }
-            Job::CloudflareLogin(token) => m.connect_cloudflare(&token.0, &mut sink).map(drop),
+            Job::CloudflareLogin(token) => {
+                let zones = m.connect_cloudflare(&token.0, &mut sink);
+                let mut s = self.state();
+                match zones {
+                    Ok(zones) => {
+                        s.zones = Some(zones);
+                        s.zones_error = None;
+                        Ok(())
+                    }
+                    Err(err) => {
+                        s.zones_error = Some(format!("{err:#}"));
+                        Err(err)
+                    }
+                }
+            }
+            Job::LoadZones => {
+                let zones = m.zones();
+                let mut s = self.state();
+                match zones {
+                    Ok(zones) => {
+                        s.zones_error = zones
+                            .is_empty()
+                            .then(|| srv_local::cloudflare::NO_ZONES_HELP.to_owned());
+                        s.zones = Some(zones);
+                        Ok(())
+                    }
+                    Err(err) => {
+                        s.zones = Some(Vec::new());
+                        s.zones_error = Some(format!("{err:#}"));
+                        Err(err)
+                    }
+                }
+            }
+            Job::SetDomain(domain) => m.set_domain(Some(&domain), &mut sink),
             Job::SetRoot(_)
             | Job::CloudflareLogout
             | Job::CheckAppUpdate

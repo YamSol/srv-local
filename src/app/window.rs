@@ -115,6 +115,8 @@ struct Window {
     cf_token: String,
     /// Mostra o token em claro no campo.
     cf_show: bool,
+    /// Já pediu a lista de zonas nesta conexão.
+    zones_requested: bool,
     /// Modo snapshot e quantos quadros já foram desenhados.
     snapshot: Option<(Snapshot, u32)>,
     snapshot_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -135,6 +137,7 @@ impl Window {
             root_input: String::new(),
             cf_token: String::new(),
             cf_show: false,
+            zones_requested: false,
             snapshot: None,
             snapshot_done: Default::default(),
         }
@@ -288,8 +291,27 @@ impl Window {
                     .clicked();
             }
             divider(ui);
-            if let Some(domain) = &s.domain {
-                kv(ui, "DOMÍNIO", domain);
+            match &s.domain {
+                Some(domain) => kv(ui, "DOMÍNIO", domain),
+                None => {
+                    // Sem domínio nada é publicado: o cabeçalho chama a atenção.
+                    led_dot(ui, RED, false, time);
+                    let clicked = ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new("DOMÍNIO · ESCOLHER")
+                                    .font(theme::strong(11.5))
+                                    .color(AMBER),
+                            )
+                            .sense(Sense::click()),
+                        )
+                        .on_hover_text("Nenhum domínio escolhido: o túnel não sobe.")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked();
+                    if clicked {
+                        self.view = View::Cloudflare;
+                    }
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (led, label) = match s.engine {
@@ -554,12 +576,12 @@ impl Window {
                         });
                     }
                     (Some(_), None) => {
-                        ui.label("sem domínio: não publicada");
+                        ui.label(RichText::new("sem domínio: não publicada").color(RED));
                     }
                     (None, domain) => {
                         ui.label(match (st.instance.is_gateway(), domain) {
                             (true, Some(d)) => format!("*.{d}"),
-                            (true, None) => "sem domínio".into(),
+                            (true, None) => "sem domínio: o túnel não sobe".into(),
                             (false, _) => "interna (sem subdomínio)".into(),
                         });
                     }
@@ -858,16 +880,30 @@ impl Window {
                         .color(AMBER),
                 );
             });
-            ui.add_space(14.0);
+            ui.add_space(18.0);
+            self.zone_picker(ui);
+            ui.add_space(16.0);
+            let has_domain = self.shell.backend.state().domain.is_some();
             ui.horizontal(|ui| {
-                if flat_button(ui, "SINCRONIZAR AGORA", Tone::Amber).clicked() {
-                    self.submit(Job::Sync);
+                ui.add_enabled_ui(has_domain, |ui| {
+                    if flat_button(ui, "SINCRONIZAR AGORA", Tone::Amber).clicked() {
+                        self.submit(Job::Sync);
+                    }
+                });
+                if flat_button(ui, "RELER ZONAS", Tone::Plain).clicked() {
+                    self.submit(Job::LoadZones);
                 }
                 if flat_button(ui, "DESCONECTAR", Tone::Red).clicked() {
+                    self.zones_requested = false;
                     self.submit(Job::CloudflareLogout);
                 }
             });
             return;
+        }
+        self.zones_requested = false;
+        if let Some(err) = self.shell.backend.state().zones_error.clone() {
+            alarm(ui, "A CONEXÃO FALHOU", &err);
+            ui.add_space(14.0);
         }
         caption(ui, "1 · CRIE UM API TOKEN COM");
         ui.add_space(4.0);
@@ -915,6 +951,112 @@ impl Window {
                 self.submit(Job::CloudflareLogin(Secret(token.trim().to_owned())));
             }
         });
+    }
+
+    /// As zonas do token, uma por linha; clicar escolhe o domínio.
+    fn zone_picker(&mut self, ui: &mut Ui) {
+        let (zones, error, domain, busy) = {
+            let s = self.shell.backend.state();
+            (
+                s.zones.clone(),
+                s.zones_error.clone(),
+                s.domain.clone(),
+                s.busy.is_some(),
+            )
+        };
+        let time = ui.input(|i| i.time);
+        let count = zones
+            .as_ref()
+            .map_or(String::new(), |z| format!(" · {:02}", z.len()));
+        caption(ui, &format!("DOMÍNIO · ZONAS QUE O TOKEN ENXERGA{count}"));
+        ui.add_space(6.0);
+
+        let Some(zones) = zones else {
+            // No snapshot nada de API: só pinta o que foi fingido.
+            if !self.zones_requested && self.snapshot.is_none() {
+                self.zones_requested = true;
+                self.submit(Job::LoadZones);
+            }
+            ui.horizontal(|ui| {
+                led_dot(ui, AMBER, true, time);
+                ui.label(RichText::new("lendo zonas…").color(TEXT_DIM));
+            });
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(120));
+            return;
+        };
+
+        if zones.is_empty() {
+            alarm(
+                ui,
+                "NENHUMA ZONA",
+                error
+                    .as_deref()
+                    .unwrap_or(srv_local::cloudflare::NO_ZONES_HELP),
+            );
+            return;
+        }
+
+        let chosen = domain
+            .as_deref()
+            .and_then(|d| srv_local::cloudflare::zone_for(d, &zones))
+            .map(|z| z.id.clone());
+        let mut pick = None;
+        for (i, zone) in zones.iter().enumerate() {
+            let is_chosen = chosen.as_deref() == Some(zone.id.as_str());
+            let response = zone_row(ui, i + 1, zone, is_chosen, domain.as_deref(), time);
+            if response.clicked() && !is_chosen && !busy {
+                pick = Some(zone.name.clone());
+            }
+        }
+        if let Some(name) = pick {
+            self.submit(Job::SetDomain(name));
+        }
+
+        ui.add_space(10.0);
+        match (&domain, &chosen) {
+            (None, _) => {
+                ui.horizontal_wrapped(|ui| {
+                    led_dot(ui, RED, true, time);
+                    ui.label(
+                        RichText::new("SEM DOMÍNIO")
+                            .font(theme::strong(12.0))
+                            .color(RED),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "o túnel não sobe e nada é publicado. Clique numa zona para usar.",
+                        )
+                        .color(TEXT_DIM),
+                    );
+                });
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(120));
+            }
+            (Some(d), None) => {
+                ui.label(
+                    RichText::new(format!(
+                        "{d} não está em nenhuma zona deste token: a sincronização vai falhar. \
+                         Escolha uma zona acima."
+                    ))
+                    .color(RED),
+                );
+            }
+            (Some(_), Some(_)) => {
+                ui.label(
+                    RichText::new(
+                        "Trocar de zona recria rotas e DNS no domínio novo e apaga os \
+                         registros antigos que o srv-local criou.",
+                    )
+                    .font(theme::mono(11.5))
+                    .color(TEXT_DIM),
+                );
+            }
+        }
+        if let Some(err) = error {
+            ui.add_space(6.0);
+            ui.label(RichText::new(format!("erro · {err}")).color(RED));
+        }
     }
 
     fn form_spec(&self) -> Result<NewInstance, String> {
@@ -967,6 +1109,147 @@ fn flat_button(ui: &mut Ui, label: &str, tone: Tone) -> egui::Response {
             .stroke(Stroke::new(1.0, border))
             .corner_radius(0.0),
     )
+}
+
+/// Bloco de alarme: LED vermelho, título e a explicação.
+fn alarm(ui: &mut Ui, title: &str, text: &str) {
+    // A moldura ocupa a largura do conteúdo: limita antes de abrir.
+    let width = (ui.available_width() - 26.0).min(560.0);
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0, RED))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                led_dot(ui, RED, false, 0.0);
+                ui.label(RichText::new(title).font(theme::strong(12.5)).color(RED));
+            });
+            ui.label(RichText::new(text).font(theme::mono(12.0)).color(TEXT));
+        });
+}
+
+/// Nome da situação da zona no painel; `active` não aparece.
+fn zone_status(status: &str) -> Option<String> {
+    match status {
+        "active" => None,
+        "pending" => Some("PENDENTE".into()),
+        "initializing" => Some("INICIANDO".into()),
+        "moved" => Some("MOVIDA".into()),
+        "deleted" => Some("APAGADA".into()),
+        "read only" => Some("SÓ LEITURA".into()),
+        other => Some(other.to_uppercase()),
+    }
+}
+
+/// Uma zona: `Z01 ● exemplo.com ……… EM USO`. Âmbar aceso na escolhida.
+fn zone_row(
+    ui: &mut Ui,
+    unit: usize,
+    zone: &srv_local::cloudflare::Zone,
+    chosen: bool,
+    domain: Option<&str>,
+    time: f64,
+) -> egui::Response {
+    let width = ui.available_width().min(560.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 34.0), Sense::click());
+    let hovered = response.hovered() && !chosen;
+    let p = ui.painter();
+    if chosen || hovered {
+        p.rect_filled(rect, 0.0, RAISED);
+    }
+    if chosen {
+        p.rect_filled(
+            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+            0.0,
+            AMBER,
+        );
+    }
+    p.hline(
+        rect.left()..=rect.right(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, LINE),
+    );
+    let left = rect.left() + 14.0;
+    let mid = rect.center().y;
+    p.text(
+        egui::pos2(left, mid),
+        egui::Align2::LEFT_CENTER,
+        format!("Z{unit:02}"),
+        theme::mono(11.0),
+        TEXT_DIM,
+    );
+    paint_led(
+        ui,
+        egui::pos2(left + 42.0, mid),
+        if chosen { AMBER } else { TEXT_DIM },
+        false,
+        time,
+    );
+    let p = ui.painter();
+    let name = p.text(
+        egui::pos2(left + 60.0, mid),
+        egui::Align2::LEFT_CENTER,
+        &zone.name,
+        theme::strong(13.5),
+        if chosen { AMBER } else { TEXT },
+    );
+    // Subdomínio da zona em uso: mostra o domínio inteiro ao lado.
+    if chosen && let Some(d) = domain.filter(|d| !d.eq_ignore_ascii_case(&zone.name)) {
+        p.text(
+            egui::pos2(name.right() + 10.0, mid),
+            egui::Align2::LEFT_CENTER,
+            format!("→ {d}"),
+            theme::mono(11.5),
+            TEXT_DIM,
+        );
+    }
+    let right = rect.right() - 12.0;
+    let status = zone_status(&zone.status);
+    let mut x = right;
+    if let Some(status) = &status {
+        let r = p.text(
+            egui::pos2(x, mid),
+            egui::Align2::RIGHT_CENTER,
+            status,
+            theme::strong(11.0),
+            RED,
+        );
+        x = r.left() - 12.0;
+    }
+    let tag = if chosen {
+        Some(("EM USO", AMBER))
+    } else if hovered {
+        Some(("USAR", AMBER_DIM))
+    } else {
+        None
+    };
+    if let Some((tag, color)) = tag {
+        p.text(
+            egui::pos2(x, mid),
+            egui::Align2::RIGHT_CENTER,
+            tag,
+            theme::strong(11.0),
+            color,
+        );
+    }
+    if hovered {
+        p.rect_stroke(
+            rect.shrink(0.5),
+            0.0,
+            Stroke::new(1.0, AMBER_DIM),
+            StrokeKind::Inside,
+        );
+    }
+    let response = if status.is_some() {
+        response.on_hover_text("Zona ainda não ativa: o DNS só responde quando ela ativar.")
+    } else {
+        response
+    };
+    if chosen {
+        response
+    } else {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
 }
 
 fn caption(ui: &mut Ui, text: &str) {
@@ -1097,7 +1380,7 @@ fn rack_row(
     let sub = match (&mf.route, st.instance.is_gateway(), domain) {
         (Some(r), _, _) => format!("{} → {}", r.subdomain, r.upstream),
         (None, true, Some(d)) => format!("*.{d}"),
-        (None, true, None) => "sem domínio".into(),
+        (None, true, None) => "sem domínio · túnel parado".into(),
         _ => "interna".into(),
     };
     p.text(

@@ -11,6 +11,14 @@
 //! `SRV_LOCAL_SNAPSHOT_VIEW=new` mostra o formulário de criação e
 //! `SRV_LOCAL_SNAPSHOT_VIEW=cloudflare` a conexão com a Cloudflare.
 //! `SRV_LOCAL_SNAPSHOT_UPDATE=<versão>` finge que há essa versão nova.
+//!
+//! Para desenhar estados sem tocar na API nem no `config.toml`:
+//!
+//! - `SRV_LOCAL_SNAPSHOT_ZONES=exemplo.com,outro.net=pending` finge um token
+//!   conectado que enxerga essas zonas (`=status` marca a zona; `-` finge
+//!   um token sem nenhuma zona);
+//! - `SRV_LOCAL_SNAPSHOT_DOMAIN=exemplo.com` finge o domínio em uso (`-`:
+//!   nenhum domínio escolhido).
 
 use std::cell::Cell;
 use std::path::Path;
@@ -21,11 +29,50 @@ use anyhow::{Context, Result};
 use eframe::egui::ColorImage;
 
 use super::Shell;
-use super::backend::{AppUpdate, Backend};
+use super::backend::{AppUpdate, Backend, Fake};
 use super::window::{self, Snapshot};
+use srv_local::cloudflare::{Account, Zone};
+
+/// Zonas fingidas: `nome[=status],…`.
+fn fake_zones(spec: &str) -> Vec<Zone> {
+    spec.split(',')
+        .map(str::trim)
+        .filter(|z| !z.is_empty() && *z != "-")
+        .map(|z| {
+            let (name, status) = z.split_once('=').unwrap_or((z, "active"));
+            Zone {
+                id: format!("snapshot-{name}"),
+                name: name.to_owned(),
+                status: status.to_owned(),
+                account: Account {
+                    id: "snapshot".into(),
+                },
+            }
+        })
+        .collect()
+}
 
 pub fn snapshot(path: &Path) -> Result<()> {
     let backend = Backend::start();
+    let zones = std::env::var("SRV_LOCAL_SNAPSHOT_ZONES").ok();
+    let domain = std::env::var("SRV_LOCAL_SNAPSHOT_DOMAIN").ok();
+    if zones.is_some() || domain.is_some() {
+        {
+            let mut s = backend.state();
+            s.fake = Some(Fake {
+                cloudflare: zones.as_ref().map(|_| true),
+                domain: domain.map(|d| Some(d).filter(|d| !d.is_empty() && d != "-")),
+            });
+            if let Some(spec) = &zones {
+                let zones = fake_zones(spec);
+                s.zones_error = zones
+                    .is_empty()
+                    .then(|| srv_local::cloudflare::NO_ZONES_HELP.to_owned());
+                s.zones = Some(zones);
+            }
+        }
+        backend.refresh();
+    }
     // Espera a primeira leitura do Docker para a imagem sair com dados.
     let deadline = Instant::now() + Duration::from_secs(20);
     while backend.state().last_refresh.is_none() && Instant::now() < deadline {
