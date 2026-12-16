@@ -1,4 +1,5 @@
-# Formatação, lint, testes e build em todo PR e em todo push na main.
+# Formatação, lint e testes em todo PR e em todo push na main; build de
+# release só na main (a release de verdade sai do release.yml, na tag).
 name: CI
 
 on:
@@ -24,7 +25,11 @@ jobs:
       # Mesma toolchain do mise.toml que se usa em casa.
       - uses: jdx/mise-action@v5
 
+      # Só a main grava o cache; os PRs leem o da main. Gravar a pasta de
+      # compilação inteira em cada PR custava mais de 4 minutos.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Formatação
         run: cargo fmt --all --check
@@ -35,5 +40,7 @@ jobs:
       - name: Testes
         run: cargo test --locked
 
+      # LTO leva uns 3 minutos; em PR, clippy e testes já pegam os erros.
       - name: Build de release
+        if: github.ref == 'refs/heads/main'
         run: cargo build --release --locked
