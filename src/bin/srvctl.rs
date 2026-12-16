@@ -96,6 +96,12 @@ enum Cmd {
     },
     /// Regenera os sites do gateway, recarrega o nginx e sincroniza a Cloudflare.
     Sync,
+    /// Atualiza o próprio srv-local pela última release (instalado pelo Setup).
+    SelfUpdate {
+        /// Só diz se há versão nova, sem instalar.
+        #[arg(long)]
+        check: bool,
+    },
     /// Túnel, rotas e DNS da Cloudflare pela API.
     #[command(subcommand)]
     Cloudflare(CloudflareCmd),
@@ -158,6 +164,7 @@ fn run(cli: Cli) -> Result<()> {
     match &cli.command {
         Cmd::Root { path } => return root(path.as_deref()),
         Cmd::Autostart { action } => return autostart(*action),
+        Cmd::SelfUpdate { check } => return self_update(*check),
         Cmd::Cloudflare(CloudflareCmd::Login) => return cloudflare_login(),
         Cmd::Cloudflare(CloudflareCmd::Status) => {
             use srv_local::cloudflare;
@@ -256,6 +263,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Root { .. }
         | Cmd::Autostart { .. }
+        | Cmd::SelfUpdate { .. }
         | Cmd::Cloudflare(CloudflareCmd::Login | CloudflareCmd::Logout | CloudflareCmd::Status) => {
             unreachable!("tratado acima")
         }
@@ -276,6 +284,33 @@ fn root(path: Option<&std::path::Path>) -> Result<()> {
         None => {
             let (root, source) = config::resolve_root(&Config::load()?)?;
             println!("{}  ({source})", root.display());
+        }
+    }
+    Ok(())
+}
+
+fn self_update(only_check: bool) -> Result<()> {
+    use srv_local::update::{self, Check};
+    match update::check()? {
+        Check::NotInstalled => {
+            println!(
+                "Este srv-local não foi instalado pelo Setup; baixe o srv-local-Setup.exe da release."
+            );
+        }
+        Check::UpToDate { current } => println!("Já está na versão mais nova ({current})."),
+        Check::Available {
+            current,
+            version,
+            info,
+        } => {
+            println!("Versão nova: {current} → {version}");
+            if !only_check {
+                println!(
+                    "Baixando e reiniciando o app na versão nova (os containers continuam)..."
+                );
+                // Reabre só na bandeja; o painel abre pelo ícone.
+                update::install(&info, true)?;
+            }
         }
     }
     Ok(())
