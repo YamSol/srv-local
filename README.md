@@ -24,6 +24,21 @@ Instâncias hoje:
 | [`gateway`](instances/gateway/) | Túnel Cloudflare + nginx | `*.myptr.cc` | sim |
 | [`openlift-backend`](instances/openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | https://openlift.myptr.cc | não |
 
+## O app
+
+`srv-local.exe` vive na bandeja do Windows. No login só o ícone aparece (sem janela) e o boot roda sozinho; clicar no ícone abre o painel, e fechar o painel volta para a bandeja. Abrir o app de novo com ele já rodando só traz a janela.
+
+![Painel com o rack de instâncias e a ficha do openlift-backend](docs/img/painel.png)
+
+- **Rack**: uma linha por instância, com LED (âmbar aceso no ar, piscando subindo, vermelho com problema, apagado parada), rota, containers rodando e se sobe no boot.
+- **Ficha**: rota (clicável), pasta, containers e as ações — subir/parar, reiniciar, atualizar (pull + up), ligar/desligar, logs, abrir o `.env` e remover.
+- **Nova instância**: nome, imagem, porta e subdomínio; o app cria a pasta, publica no gateway e sobe.
+- **Console**: tudo que o app fez, também gravado no log.
+
+![Formulário de nova instância](docs/img/nova-instancia.png)
+
+O ícone da bandeja muda de cor com o estado geral e o menu dele tem: abrir painel, subir instâncias ligadas, sincronizar gateway, abrir pasta, abrir log, **Subir com o Windows** e sair (os containers continuam rodando).
+
 ## `srvctl`
 
 O mesmo que o app faz, pelo terminal.
