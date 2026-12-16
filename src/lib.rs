@@ -10,6 +10,7 @@
 //! - [`scaffold`]: criação e arquivamento de instâncias;
 //! - [`manager`]: as operações que o app e o `srvctl` oferecem;
 //! - [`secret`]: segredos no Gerenciador de Credenciais do Windows;
+//! - [`update`]: instalação e atualização do próprio app (Velopack);
 //! - [`journal`]: log em arquivo.
 
 pub mod autostart;
@@ -23,6 +24,7 @@ pub mod manager;
 pub mod manifest;
 pub mod scaffold;
 pub mod secret;
+pub mod update;
 
 /// Versão do pacote, igual à do `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
