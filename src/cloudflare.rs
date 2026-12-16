@@ -1,14 +1,20 @@
 //! O lado Cloudflare do gateway, pela API: nada de configurar o painel à mão.
 //!
-//! Com um API token guardado (`srvctl cloudflare login`), [`sync`]:
+//! Ao conectar ([`login`]), o srv-local lista as zonas que o token enxerga
+//! ([`list_zones`]) e o domínio sai delas ([`choose_zone`]): com uma zona só,
+//! ela vira o domínio; com várias, o usuário escolhe (`srvctl domain set` ou o
+//! painel); sem nenhuma, o token não serve e o erro diz o que falta.
 //!
-//! 1. acha a zona do domínio do gateway e a conta dela;
+//! Com um API token guardado e um domínio escolhido, [`sync`]:
+//!
+//! 1. acha a zona do domínio e a conta dela;
 //! 2. acha o túnel pelo nome (`[gateway] tunnel`) ou cria um gerenciado pela Cloudflare;
 //! 3. deixa as rotas do túnel iguais às instâncias publicadas: um hostname por
 //!    instância, todos para o nginx do gateway, e 404 no resto;
 //! 4. cria os CNAME `<sub>.<domínio>` → `<túnel>.cfargotunnel.com` (com proxy) e
 //!    apaga os que o srv-local criou e não servem mais;
-//! 5. busca o token do túnel, que o `cloudflared` usa no lugar do `.env`.
+//! 5. apaga os registros do srv-local nos domínios usados antes ([`plan_cleanup`]);
+//! 6. busca o token do túnel, que o `cloudflared` usa no lugar do `.env`.
 //!
 //! Um nome por instância, sem curinga, porque o certificado grátis da Cloudflare
 //! só cobre um nível de subdomínio.
@@ -51,16 +57,33 @@ pub fn cached_tunnel_token() -> Result<Option<String>> {
     secret::get(secret::TUNNEL_TOKEN)
 }
 
-/// Confere o token na API e guarda.
-pub fn login(token: &str) -> Result<()> {
+/// O que falta quando o token não enxerga nenhuma zona.
+pub const NO_ZONES_HELP: &str = "o token não enxerga nenhuma zona: crie o token com Zona → Zona → Ler \
+     e Zona → DNS → Editar incluindo a zona do seu domínio (Recursos de zona → Incluir → \
+     Zona específica ou Todas as zonas)";
+
+/// Confere o token na API, lista as zonas que ele enxerga e só então guarda.
+///
+/// Um token sem nenhuma zona é recusado com [`NO_ZONES_HELP`]: não daria para
+/// publicar nada com ele.
+pub fn login(token: &str) -> Result<Vec<Zone>> {
     let token = token.trim();
     if token.is_empty() {
         bail!("token vazio");
     }
-    Client::new(token)
-        .verify()
-        .context("a Cloudflare recusou o token")?;
-    secret::set(secret::CLOUDFLARE_API_TOKEN, token)
+    let client = Client::new(token);
+    client.verify().context("a Cloudflare recusou o token")?;
+    let zones = client.zones()?;
+    if zones.is_empty() {
+        bail!("{NO_ZONES_HELP}");
+    }
+    secret::set(secret::CLOUDFLARE_API_TOKEN, token)?;
+    Ok(zones)
+}
+
+/// Todas as zonas que o token enxerga, em ordem de nome (só leitura).
+pub fn list_zones(api_token: &str) -> Result<Vec<Zone>> {
+    Client::new(api_token).zones()
 }
 
 /// Esquece o API token e o token do túnel.
@@ -78,17 +101,29 @@ pub struct Report {
     pub tunnel_created: bool,
     pub routes_changed: bool,
     pub tunnel_token: String,
+    /// Domínios antigos já limpos (ou impossíveis de limpar); saem da lista.
+    pub cleaned: Vec<String>,
 }
 
-/// Deixa túnel, rotas e DNS iguais às instâncias publicadas e guarda o token do túnel.
+/// Deixa túnel, rotas e DNS iguais às instâncias publicadas em `domain` e
+/// guarda o token do túnel. Os registros do srv-local nos domínios de `stale`
+/// (usados antes) são apagados.
 pub fn sync(
     api_token: &str,
     gateway: &GatewaySettings,
+    domain: &str,
+    stale: &[String],
     hostnames: &[String],
     sink: Sink,
 ) -> Result<Report> {
     let client = Client::new(api_token);
-    let zone = client.find_zone(&gateway.domain)?;
+    let zone = client.find_zone(domain)?;
+    if !zone.is_active() {
+        sink(&format!(
+            "aviso: cloudflare: a zona {} está {:?}; o DNS só responde quando ela ficar ativa",
+            zone.name, zone.status
+        ));
+    }
 
     let (tunnel, tunnel_created) = match client.find_tunnel(&zone.account.id, &gateway.tunnel)? {
         Some(t) if !t.remote_config => bail!(
@@ -141,6 +176,36 @@ pub fn sync(
         }
     }
 
+    let mut cleaned = Vec::new();
+    for old in stale {
+        if old.eq_ignore_ascii_case(domain) {
+            cleaned.push(old.clone());
+            continue;
+        }
+        let old_zone = match client.find_zone(old) {
+            Ok(z) => z,
+            Err(err) => {
+                // Sem acesso à zona antiga não há o que fazer; não insiste toda vez.
+                sink(&format!(
+                    "aviso: cloudflare: não deu para limpar o DNS de {old}: {err:#}"
+                ));
+                cleaned.push(old.clone());
+                continue;
+            }
+        };
+        // Na mesma zona, o plan_dns acima já apagou o que sobrou.
+        if old_zone.id != zone.id {
+            let records = client.dns_records(&old_zone.id)?;
+            for action in plan_cleanup(&records, old, hostnames) {
+                if let DnsAction::Delete { id, name } = action {
+                    client.delete_record(&old_zone.id, &id)?;
+                    sink(&format!("cloudflare: DNS antigo removido: {name}"));
+                }
+            }
+        }
+        cleaned.push(old.clone());
+    }
+
     let tunnel_token = client.tunnel_token(&zone.account.id, &tunnel.id)?;
     if cached_tunnel_token()?.as_deref() != Some(tunnel_token.as_str()) {
         secret::set(secret::TUNNEL_TOKEN, &tunnel_token)?;
@@ -159,6 +224,7 @@ pub fn sync(
         tunnel_created,
         routes_changed,
         tunnel_token,
+        cleaned,
     })
 }
 
@@ -267,6 +333,69 @@ pub fn plan_dns(hostnames: &[String], records: &[DnsRecord], target: &str) -> Ve
     actions
 }
 
+/// Registros do srv-local num domínio que não está mais em uso.
+///
+/// Apaga só o que tem o [`DNS_MARKER`] e fica em `old_domain` (ele mesmo ou um
+/// subdomínio), e nunca um hostname que continua em uso.
+pub fn plan_cleanup(records: &[DnsRecord], old_domain: &str, keep: &[String]) -> Vec<DnsAction> {
+    let old = old_domain.to_ascii_lowercase();
+    let suffix = format!(".{old}");
+    records
+        .iter()
+        .filter(|r| r.comment.as_deref() == Some(DNS_MARKER))
+        .filter(|r| {
+            let name = r.name.to_ascii_lowercase();
+            (name == old || name.ends_with(&suffix))
+                && !keep.iter().any(|k| k.eq_ignore_ascii_case(&name))
+        })
+        .map(|r| DnsAction::Delete {
+            id: r.id.clone(),
+            name: r.name.clone(),
+        })
+        .collect()
+}
+
+/// A zona que cobre `domain`: a de nome igual ou a mais específica entre as pais.
+pub fn zone_for<'a>(domain: &str, zones: &'a [Zone]) -> Option<&'a Zone> {
+    let domain = domain.to_ascii_lowercase();
+    zones
+        .iter()
+        .filter(|z| {
+            let name = z.name.to_ascii_lowercase();
+            domain == name || domain.ends_with(&format!(".{name}"))
+        })
+        .max_by_key(|z| z.name.len())
+}
+
+/// O que fazer com o domínio depois de listar as zonas do token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ZoneChoice {
+    /// O token não enxerga nenhuma zona (veja [`NO_ZONES_HELP`]).
+    NoZones,
+    /// O domínio atual está numa das zonas: fica como está.
+    Keep(String),
+    /// Uma zona só: ela vira o domínio.
+    Pick(String),
+    /// Várias zonas e nenhuma escolhida: o usuário escolhe.
+    Choose,
+}
+
+/// Decide o domínio a partir do atual e das zonas visíveis.
+pub fn choose_zone(current: Option<&str>, zones: &[Zone]) -> ZoneChoice {
+    if zones.is_empty() {
+        return ZoneChoice::NoZones;
+    }
+    if let Some(current) = current
+        && zone_for(current, zones).is_some()
+    {
+        return ZoneChoice::Keep(current.to_owned());
+    }
+    match zones {
+        [only] => ZoneChoice::Pick(only.name.clone()),
+        _ => ZoneChoice::Choose,
+    }
+}
+
 /// Zonas candidatas de um domínio: ele mesmo e os pais, até o domínio registrado.
 fn zone_candidates(domain: &str) -> Vec<String> {
     let labels: Vec<&str> = domain.split('.').collect();
@@ -302,16 +431,27 @@ struct ResultInfo {
     total_pages: u32,
 }
 
-#[derive(Debug, Deserialize)]
-struct Zone {
-    id: String,
-    name: String,
-    account: Account,
+/// Uma zona (domínio) da Cloudflare visível com o token.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Zone {
+    pub id: String,
+    pub name: String,
+    /// `active`, `pending`, `initializing`, `moved`…
+    #[serde(default)]
+    pub status: String,
+    pub account: Account,
 }
 
-#[derive(Debug, Deserialize)]
-struct Account {
-    id: String,
+impl Zone {
+    /// Só zona `active` responde DNS; as outras aparecem, mas marcadas.
+    pub fn is_active(&self) -> bool {
+        self.status == "active"
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Account {
+    pub id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -409,6 +549,23 @@ impl Client {
         self.get::<Vec<Value>>("/zones?per_page=1").map(drop)
     }
 
+    fn zones(&self) -> Result<Vec<Zone>> {
+        let mut all = Vec::new();
+        let mut page = 1;
+        loop {
+            let (zones, info): (Vec<Zone>, _) =
+                self.request("GET", &format!("/zones?per_page=50&page={page}"), None)?;
+            all.extend(zones);
+            let pages = info.map_or(1, |i| i.total_pages);
+            if page >= pages {
+                break;
+            }
+            page += 1;
+        }
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(all)
+    }
+
     fn find_zone(&self, domain: &str) -> Result<Zone> {
         for candidate in zone_candidates(domain) {
             let zones: Vec<Zone> = self.get(&format!("/zones?name={candidate}"))?;
@@ -416,7 +573,11 @@ impl Client {
                 return Ok(zone);
             }
         }
-        bail!("nenhuma zona da Cloudflare para {domain} visível com este token (falta Zona → Ler?)")
+        bail!(
+            "nenhuma zona da Cloudflare para {domain} visível com este token: \
+             falta Zona → Zona → Ler e Zona → DNS → Editar nessa zona, ou escolha outro \
+             domínio (srvctl cloudflare zones)"
+        )
     }
 
     fn find_tunnel(&self, account: &str, name: &str) -> Result<Option<Tunnel>> {
@@ -600,10 +761,136 @@ mod tests {
 
     #[test]
     fn zonas_candidatas_sobem_ate_o_dominio_registrado() {
-        assert_eq!(zone_candidates("myptr.cc"), vec!["myptr.cc"]);
+        assert_eq!(zone_candidates("exemplo.com"), vec!["exemplo.com"]);
         assert_eq!(
-            zone_candidates("srv.myptr.cc"),
-            vec!["srv.myptr.cc", "myptr.cc"]
+            zone_candidates("srv.exemplo.com"),
+            vec!["srv.exemplo.com", "exemplo.com"]
+        );
+    }
+
+    fn zone(name: &str, status: &str) -> Zone {
+        Zone {
+            id: format!("id-{name}"),
+            name: name.into(),
+            status: status.into(),
+            account: Account { id: "conta".into() },
+        }
+    }
+
+    #[test]
+    fn zona_le_a_resposta_da_api() {
+        let z: Zone = serde_json::from_value(json!({
+            "id": "z1", "name": "exemplo.com", "status": "pending",
+            "account": { "id": "a1", "name": "Minha conta" },
+            "name_servers": ["x.ns.cloudflare.com"]
+        }))
+        .unwrap();
+        assert_eq!(z.account.id, "a1");
+        assert!(!z.is_active());
+        assert!(zone("exemplo.com", "active").is_active());
+    }
+
+    #[test]
+    fn zona_que_cobre_o_dominio() {
+        let zones = vec![
+            zone("exemplo.com", "active"),
+            zone("srv.exemplo.com", "active"),
+            zone("outro.net", "active"),
+        ];
+        assert_eq!(zone_for("exemplo.com", &zones).unwrap().name, "exemplo.com");
+        assert_eq!(
+            zone_for("a.exemplo.com", &zones).unwrap().name,
+            "exemplo.com"
+        );
+        assert_eq!(
+            zone_for("x.srv.exemplo.com", &zones).unwrap().name,
+            "srv.exemplo.com"
+        );
+        assert_eq!(zone_for("Outro.NET", &zones).unwrap().name, "outro.net");
+        assert!(zone_for("xexemplo.com", &zones).is_none());
+        assert!(zone_for("terceiro.org", &zones).is_none());
+    }
+
+    #[test]
+    fn nenhuma_zona_explica_a_permissao() {
+        assert_eq!(choose_zone(None, &[]), ZoneChoice::NoZones);
+        assert_eq!(choose_zone(Some("exemplo.com"), &[]), ZoneChoice::NoZones);
+        assert!(NO_ZONES_HELP.contains("Zona → Zona → Ler"));
+    }
+
+    #[test]
+    fn uma_zona_escolhe_sozinha() {
+        let zones = vec![zone("exemplo.com", "active")];
+        assert_eq!(
+            choose_zone(None, &zones),
+            ZoneChoice::Pick("exemplo.com".into())
+        );
+        // O domínio antigo não está no token: a única zona assume.
+        assert_eq!(
+            choose_zone(Some("velho.net"), &zones),
+            ZoneChoice::Pick("exemplo.com".into())
+        );
+        // Subdomínio da zona já escolhido: fica.
+        assert_eq!(
+            choose_zone(Some("srv.exemplo.com"), &zones),
+            ZoneChoice::Keep("srv.exemplo.com".into())
+        );
+    }
+
+    #[test]
+    fn varias_zonas_o_usuario_escolhe() {
+        let zones = vec![zone("exemplo.com", "active"), zone("outro.net", "pending")];
+        assert_eq!(choose_zone(None, &zones), ZoneChoice::Choose);
+        assert_eq!(choose_zone(Some("velho.org"), &zones), ZoneChoice::Choose);
+        assert_eq!(
+            choose_zone(Some("outro.net"), &zones),
+            ZoneChoice::Keep("outro.net".into())
+        );
+    }
+
+    #[test]
+    fn trocar_de_dominio_na_mesma_zona_apaga_os_antigos() {
+        // exemplo.com → srv.exemplo.com: a zona é a mesma, o plan_dns já limpa.
+        let records = vec![
+            rec("1", "blog.exemplo.com", "CNAME", T, true),
+            rec("2", "www.exemplo.com", "CNAME", "x.vercel.app", false),
+        ];
+        let actions = plan_dns(&hosts(&["blog.srv.exemplo.com"]), &records, T);
+        assert_eq!(
+            actions,
+            vec![
+                DnsAction::Create("blog.srv.exemplo.com".into()),
+                DnsAction::Delete {
+                    id: "1".into(),
+                    name: "blog.exemplo.com".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn limpeza_do_dominio_antigo_so_apaga_o_que_e_dele() {
+        let records = vec![
+            rec("1", "blog.velho.net", "CNAME", T, true),
+            rec("2", "velho.net", "CNAME", T, true),
+            rec("3", "site.velho.net", "A", "1.2.3.4", false),
+            rec("4", "api.outro-velho.net", "CNAME", T, true),
+            rec("5", "fica.velho.net", "CNAME", T, true),
+            rec("6", "xvelho.net", "CNAME", T, true),
+        ];
+        let actions = plan_cleanup(&records, "Velho.net", &hosts(&["FICA.velho.net"]));
+        assert_eq!(
+            actions,
+            vec![
+                DnsAction::Delete {
+                    id: "1".into(),
+                    name: "blog.velho.net".into()
+                },
+                DnsAction::Delete {
+                    id: "2".into(),
+                    name: "velho.net".into()
+                },
+            ]
         );
     }
 }

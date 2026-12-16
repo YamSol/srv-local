@@ -3,6 +3,9 @@
 //! Cada instância ligada com `[route]` vira `sites/<nome>.conf` no gateway. Os
 //! arquivos gerados começam com [`MARKER`]; os demais (como `00-default.conf`)
 //! são escritos à mão e nunca são tocados.
+//!
+//! Sem domínio escolhido não há hostname para gerar: os sites gerados saem e
+//! sobra só o que foi escrito à mão (o 404 padrão).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -107,19 +110,27 @@ pub fn published(inventory: &Inventory) -> impl Iterator<Item = &Instance> {
         .filter(|i| !i.is_gateway() && i.manifest.enabled && i.manifest.route.is_some())
 }
 
-/// Deixa `sites/` do gateway igual às rotas do inventário.
-pub fn sync_sites(inventory: &Inventory) -> Result<SyncReport> {
+/// Deixa `sites/` do gateway igual às rotas do inventário, no `domain` em uso.
+pub fn sync_sites(inventory: &Inventory, domain: Option<&str>) -> Result<SyncReport> {
     let gateway = inventory
         .gateway()
         .context("nenhuma instância com kind = \"gateway\"")?;
-    let domain = &gateway
+    let desired = match domain {
+        Some(domain) => desired_sites(inventory, domain)?,
+        None => BTreeMap::new(),
+    };
+    sync_dir(&gateway.dir.join(SITES_DIR), &desired)
+}
+
+/// O domínio legado do `srv.toml` do gateway, se houver.
+pub fn legacy_domain(inventory: &Inventory) -> Option<String> {
+    inventory
+        .gateway()?
         .manifest
         .gateway
-        .as_ref()
-        .context("gateway sem domínio")?
-        .domain;
-    let desired = desired_sites(inventory, domain)?;
-    sync_dir(&gateway.dir.join(SITES_DIR), &desired)
+        .as_ref()?
+        .domain
+        .clone()
 }
 
 fn sync_dir(dir: &Path, desired: &BTreeMap<String, String>) -> Result<SyncReport> {
@@ -173,9 +184,9 @@ mod tests {
 
     #[test]
     fn renderiza_site() {
-        let text = render_site("openlift-backend", &route("openlift"), "myptr.cc");
+        let text = render_site("openlift-backend", &route("openlift"), "exemplo.com");
         assert!(text.starts_with(MARKER));
-        assert!(text.contains("server_name openlift.myptr.cc;"));
+        assert!(text.contains("server_name openlift.exemplo.com;"));
         assert!(text.contains("set $upstream http://openlift-web:80;"));
         assert!(text.contains("client_max_body_size 10m;"));
     }
@@ -187,10 +198,7 @@ mod tests {
             std::fs::write(p, text).unwrap();
         };
         write("gateway/compose.yaml", "");
-        write(
-            "gateway/srv.toml",
-            "kind = \"gateway\"\n[gateway]\ndomain = \"myptr.cc\"",
-        );
+        write("gateway/srv.toml", "kind = \"gateway\"");
         write("gateway/sites/00-default.conf", "server {}");
         write("gateway/sites/velho.conf", &format!("{MARKER}\n"));
         write("blog/compose.yaml", "");
@@ -212,15 +220,41 @@ mod tests {
         setup(root.path());
         let sites = root.path().join("gateway/sites");
 
-        let report = sync_sites(&discover(root.path()).unwrap()).unwrap();
+        let report = sync_sites(&discover(root.path()).unwrap(), Some("exemplo.com")).unwrap();
         assert_eq!(report.written, [sites.join("blog.conf")]);
         assert_eq!(report.removed, [sites.join("velho.conf")]);
         assert!(sites.join("00-default.conf").exists());
         assert!(!sites.join("off.conf").exists());
 
         // Segunda passada: nada muda, nada para recarregar.
-        let again = sync_sites(&discover(root.path()).unwrap()).unwrap();
+        let again = sync_sites(&discover(root.path()).unwrap(), Some("exemplo.com")).unwrap();
         assert!(!again.changed());
+        assert!(
+            std::fs::read_to_string(sites.join("blog.conf"))
+                .unwrap()
+                .contains("server_name blog.exemplo.com;")
+        );
+
+        // Outro domínio: o site é reescrito com o hostname novo.
+        let moved = sync_sites(&discover(root.path()).unwrap(), Some("outro.net")).unwrap();
+        assert_eq!(moved.written, [sites.join("blog.conf")]);
+        assert!(
+            std::fs::read_to_string(sites.join("blog.conf"))
+                .unwrap()
+                .contains("server_name blog.outro.net;")
+        );
+    }
+
+    #[test]
+    fn sem_dominio_tira_os_sites_gerados() {
+        let root = tempfile::tempdir().unwrap();
+        setup(root.path());
+        let sites = root.path().join("gateway/sites");
+        sync_sites(&discover(root.path()).unwrap(), Some("exemplo.com")).unwrap();
+        let report = sync_sites(&discover(root.path()).unwrap(), None).unwrap();
+        assert_eq!(report.removed, [sites.join("blog.conf")]);
+        assert!(sites.join("00-default.conf").exists());
+        assert_eq!(legacy_domain(&discover(root.path()).unwrap()), None);
     }
 
     #[test]
@@ -228,7 +262,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         setup(root.path());
         std::fs::write(root.path().join("gateway/sites/blog.conf"), "meu").unwrap();
-        assert!(sync_sites(&discover(root.path()).unwrap()).is_err());
+        assert!(sync_sites(&discover(root.path()).unwrap(), Some("exemplo.com")).is_err());
     }
 
     #[test]
@@ -240,6 +274,6 @@ mod tests {
             "[route]\nsubdomain = \"blog\"\nupstream = \"off:80\"",
         )
         .unwrap();
-        assert!(sync_sites(&discover(root.path()).unwrap()).is_err());
+        assert!(sync_sites(&discover(root.path()).unwrap(), Some("exemplo.com")).is_err());
     }
 }

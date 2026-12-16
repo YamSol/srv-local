@@ -11,8 +11,10 @@
 //! max_body = "10m"
 //! ```
 //!
-//! O gateway tem `kind = "gateway"` e `[gateway] domain = "myptr.cc"` (mais
-//! `tunnel = "srv"` e `origin = "http://nginx:80"`, os padrões).
+//! O gateway tem `kind = "gateway"` e, opcionalmente, `[gateway]` com
+//! `tunnel = "srv"` e `origin = "http://nginx:80"` (os padrões). O domínio não
+//! fica aqui: é escolhido pelo usuário e guardado no `config.toml` (veja
+//! [`crate::config`]). Um `domain` antigo neste arquivo ainda é lido e migrado.
 
 use std::path::Path;
 
@@ -45,7 +47,7 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<Route>,
 
-    /// Só no gateway: domínio-base dos subdomínios.
+    /// Só no gateway: túnel e origem (tudo com padrão).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<GatewaySettings>,
 }
@@ -75,14 +77,26 @@ pub struct Route {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GatewaySettings {
-    /// Domínio-base: cada instância vira `<subdomínio>.<domain>`.
-    pub domain: String,
+    /// Legado: domínio-base gravado no repositório. Hoje o domínio vem do
+    /// `config.toml`; este campo só é lido para migrar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     /// Nome do túnel da Cloudflare (criado pela API se não existir).
     #[serde(default = "default_tunnel")]
     pub tunnel: String,
     /// Para onde o túnel manda os pedidos: o nginx do gateway.
     #[serde(default = "default_origin")]
     pub origin: String,
+}
+
+impl Default for GatewaySettings {
+    fn default() -> Self {
+        Self {
+            domain: None,
+            tunnel: default_tunnel(),
+            origin: default_origin(),
+        }
+    }
 }
 
 fn default_tunnel() -> String {
@@ -133,6 +147,14 @@ impl Manifest {
         std::fs::write(path, text).with_context(|| format!("gravando {}", path.display()))
     }
 
+    /// Túnel e origem do gateway; `[gateway]` ausente vale os padrões.
+    pub fn gateway_settings(&self) -> Option<GatewaySettings> {
+        match self.kind {
+            Kind::Gateway => Some(self.gateway.clone().unwrap_or_default()),
+            Kind::App => None,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if let Some(route) = &self.route {
             if !is_valid_label(&route.subdomain) {
@@ -151,10 +173,14 @@ impl Manifest {
             }
         }
         match (self.kind, &self.gateway) {
-            (Kind::Gateway, None) => bail!("o gateway precisa de [gateway] domain = \"…\""),
             (Kind::App, Some(_)) => bail!("[gateway] só vale com kind = \"gateway\""),
-            (Kind::Gateway, Some(g)) if !g.domain.split('.').all(is_valid_label) => {
-                bail!("domínio inválido {:?}", g.domain)
+            (Kind::Gateway, Some(g))
+                if g.domain.as_deref().is_some_and(|d| !is_valid_domain(d)) =>
+            {
+                bail!(
+                    "domínio inválido {:?}",
+                    g.domain.as_deref().unwrap_or_default()
+                )
             }
             (Kind::Gateway, Some(g)) if g.tunnel.trim().is_empty() => {
                 bail!("[gateway] tunnel vazio")
@@ -172,6 +198,11 @@ pub fn is_valid_label(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && !s.starts_with('-')
         && !s.ends_with('-')
+}
+
+/// Nome de domínio com ao menos dois rótulos válidos, como `exemplo.com`.
+pub fn is_valid_domain(s: &str) -> bool {
+    s.len() <= 253 && s.contains('.') && s.split('.').all(is_valid_label)
 }
 
 fn is_valid_upstream(s: &str) -> bool {
@@ -228,13 +259,32 @@ mod tests {
     }
 
     #[test]
-    fn gateway_exige_dominio() {
-        assert!(Manifest::parse("kind = \"gateway\"").is_err());
-        let m = Manifest::parse("kind = \"gateway\"\n[gateway]\ndomain = \"myptr.cc\"").unwrap();
-        let gw = m.gateway.unwrap();
-        assert_eq!(gw.domain, "myptr.cc");
+    fn gateway_sem_dominio_usa_padroes() {
+        let m = Manifest::parse("kind = \"gateway\"").unwrap();
+        let gw = m.gateway_settings().unwrap();
+        assert_eq!(gw.domain, None);
         assert_eq!(gw.tunnel, "srv");
         assert_eq!(gw.origin, "http://nginx:80");
+        assert_eq!(Manifest::default().gateway_settings(), None);
+    }
+
+    #[test]
+    fn gateway_ainda_le_dominio_legado() {
+        let m = Manifest::parse("kind = \"gateway\"\n[gateway]\ndomain = \"exemplo.com\"").unwrap();
+        assert_eq!(
+            m.gateway_settings().unwrap().domain.as_deref(),
+            Some("exemplo.com")
+        );
+        assert!(Manifest::parse("kind = \"gateway\"\n[gateway]\ndomain = \"Exemplo\"").is_err());
+    }
+
+    #[test]
+    fn valida_dominio() {
+        assert!(is_valid_domain("exemplo.com"));
+        assert!(is_valid_domain("srv.exemplo.com.br"));
+        assert!(!is_valid_domain("exemplo"));
+        assert!(!is_valid_domain("exemplo..com"));
+        assert!(!is_valid_domain("-x.com"));
     }
 
     #[test]

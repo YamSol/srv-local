@@ -288,13 +288,8 @@ impl Window {
                     .clicked();
             }
             divider(ui);
-            if let Some(domain) = s
-                .statuses
-                .iter()
-                .find_map(|st| st.instance.manifest.gateway.as_ref())
-                .map(|g| g.domain.clone())
-            {
-                kv(ui, "DOMÍNIO", &domain);
+            if let Some(domain) = &s.domain {
+                kv(ui, "DOMÍNIO", domain);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (led, label) = match s.engine {
@@ -429,7 +424,8 @@ impl Window {
                 for (i, st) in s.statuses.iter().enumerate() {
                     let selected = self.selected.as_deref() == Some(st.instance.name.as_str())
                         && self.view != View::New;
-                    if rack_row(ui, i + 1, st, selected, time).clicked() {
+                    let domain = s.domain.as_deref();
+                    if rack_row(ui, i + 1, st, selected, domain, time).clicked() {
                         clicked = Some(st.instance.name.clone());
                     }
                 }
@@ -516,16 +512,7 @@ impl Window {
         ui.add_space(8.0);
 
         // Ficha técnica.
-        let domain = {
-            let s = self.shell.backend.state();
-            s.statuses.iter().find_map(|x| {
-                x.instance
-                    .manifest
-                    .gateway
-                    .as_ref()
-                    .map(|g| g.domain.clone())
-            })
-        };
+        let domain = self.shell.backend.state().domain.clone();
         egui::Grid::new("ficha")
             .num_columns(2)
             .spacing([18.0, 6.0])
@@ -566,10 +553,14 @@ impl Window {
                             );
                         });
                     }
-                    _ => {
-                        ui.label(match &mf.gateway {
-                            Some(g) => format!("*.{}", g.domain),
-                            None => "interna (sem subdomínio)".into(),
+                    (Some(_), None) => {
+                        ui.label("sem domínio: não publicada");
+                    }
+                    (None, domain) => {
+                        ui.label(match (st.instance.is_gateway(), domain) {
+                            (true, Some(d)) => format!("*.{d}"),
+                            (true, None) => "sem domínio".into(),
+                            (false, _) => "interna (sem subdomínio)".into(),
                         });
                     }
                 }
@@ -774,19 +765,13 @@ impl Window {
         ui.add_space(10.0);
         rule(ui);
         ui.add_space(8.0);
-        let domain = {
-            let s = self.shell.backend.state();
-            s.statuses
-                .iter()
-                .find_map(|x| {
-                    x.instance
-                        .manifest
-                        .gateway
-                        .as_ref()
-                        .map(|g| g.domain.clone())
-                })
-                .unwrap_or_else(|| "…".into())
-        };
+        let domain = self
+            .shell
+            .backend
+            .state()
+            .domain
+            .clone()
+            .unwrap_or_else(|| "(sem domínio)".into());
         let f = &mut self.form;
         egui::Grid::new("nova")
             .num_columns(2)
@@ -1049,7 +1034,14 @@ fn health_style(h: Health) -> (Color32, &'static str) {
 }
 
 /// Uma unidade do rack: `U01 ● nome / rota ………… ESTADO 2/2 BOOT`.
-fn rack_row(ui: &mut Ui, unit: usize, st: &Status, selected: bool, time: f64) -> egui::Response {
+fn rack_row(
+    ui: &mut Ui,
+    unit: usize,
+    st: &Status,
+    selected: bool,
+    domain: Option<&str>,
+    time: f64,
+) -> egui::Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 52.0), Sense::click());
     let p = ui.painter();
@@ -1102,9 +1094,10 @@ fn rack_row(ui: &mut Ui, unit: usize, st: &Status, selected: bool, time: f64) ->
         theme::strong(13.5),
         name_color,
     );
-    let sub = match (&mf.route, &mf.gateway) {
-        (Some(r), _) => format!("{} → {}", r.subdomain, r.upstream),
-        (None, Some(g)) => format!("*.{}", g.domain),
+    let sub = match (&mf.route, st.instance.is_gateway(), domain) {
+        (Some(r), _, _) => format!("{} → {}", r.subdomain, r.upstream),
+        (None, true, Some(d)) => format!("*.{d}"),
+        (None, true, None) => "sem domínio".into(),
         _ => "interna".into(),
     };
     p.text(

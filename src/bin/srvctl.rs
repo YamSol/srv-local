@@ -105,6 +105,11 @@ enum Cmd {
     /// Túnel, rotas e DNS da Cloudflare pela API.
     #[command(subcommand)]
     Cloudflare(CloudflareCmd),
+    /// Mostra ou escolhe o domínio-base (uma zona da Cloudflare).
+    Domain {
+        #[command(subcommand)]
+        action: Option<DomainCmd>,
+    },
     /// Mostra ou grava a pasta de instâncias no config.toml.
     Root { path: Option<PathBuf> },
     /// Abre a pasta de uma instância (ou a raiz) no Explorer.
@@ -126,6 +131,21 @@ enum CloudflareCmd {
     Status,
     /// Cria/ajusta túnel, rotas e DNS e atualiza o token do túnel.
     Sync,
+    /// Lista as zonas (domínios) que o API token enxerga.
+    Zones,
+}
+
+#[derive(Subcommand)]
+enum DomainCmd {
+    /// Mostra o domínio em uso e de onde ele vem.
+    Show,
+    /// Escolhe o domínio: uma zona do token (ou um subdomínio dela) e sincroniza.
+    Set {
+        /// Por exemplo exemplo.com.
+        zona: String,
+    },
+    /// Tira o domínio: nada mais é publicado; o DNS antigo sai quando outro for escolhido.
+    Clear,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -165,7 +185,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Root { path } => return root(path.as_deref()),
         Cmd::Autostart { action } => return autostart(*action),
         Cmd::SelfUpdate { check } => return self_update(*check),
-        Cmd::Cloudflare(CloudflareCmd::Login) => return cloudflare_login(),
+        Cmd::Cloudflare(CloudflareCmd::Login) => return cloudflare_login(cli.root.clone()),
         Cmd::Cloudflare(CloudflareCmd::Status) => {
             use srv_local::cloudflare;
             let source = if std::env::var(cloudflare::TOKEN_ENV).is_ok_and(|v| !v.trim().is_empty())
@@ -247,6 +267,20 @@ fn run(cli: Cli) -> Result<()> {
             };
             open::that_detached(&dir).with_context(|| format!("abrindo {}", dir.display()))
         }
+        Cmd::Cloudflare(CloudflareCmd::Zones) => zones(&m),
+        Cmd::Domain { action } => match action.unwrap_or(DomainCmd::Show) {
+            DomainCmd::Show => {
+                match m.domain()? {
+                    Some((d, source)) => println!("{d}  ({source})"),
+                    None => println!(
+                        "nenhum domínio escolhido: srvctl cloudflare zones e srvctl domain set <zona>"
+                    ),
+                }
+                Ok(())
+            }
+            DomainCmd::Set { zona } => domain_set(&m, &zona),
+            DomainCmd::Clear => m.set_domain(None, &mut sink),
+        },
         Cmd::Cloudflare(CloudflareCmd::Sync) => {
             let report = m.sync_cloudflare(&m.inventory()?, true, &mut sink)?;
             if let Some(r) = report {
@@ -277,7 +311,7 @@ fn root(path: Option<&std::path::Path>) -> Result<()> {
             anyhow::ensure!(path.is_dir(), "{} não é uma pasta", path.display());
             let mut cfg = Config::load()?;
             cfg.root = Some(path.clone());
-            cfg.save()?;
+            Manager::new(&path).save_config(&mut cfg)?;
             println!("Pasta de instâncias: {}", path.display());
             println!("Gravado em {}", Config::path()?.display());
         }
@@ -316,7 +350,70 @@ fn self_update(only_check: bool) -> Result<()> {
     Ok(())
 }
 
-fn cloudflare_login() -> Result<()> {
+/// Marca da zona que cobre o domínio em uso.
+fn zones(m: &Manager) -> Result<()> {
+    use srv_local::cloudflare;
+    let zones = m.zones()?;
+    if zones.is_empty() {
+        anyhow::bail!("{}", cloudflare::NO_ZONES_HELP);
+    }
+    let domain = m.domain()?.map(|(d, _)| d);
+    let chosen = domain
+        .as_deref()
+        .and_then(|d| cloudflare::zone_for(d, &zones))
+        .map(|z| z.id.clone());
+    for z in &zones {
+        let mark = if chosen.as_deref() == Some(z.id.as_str()) {
+            "●"
+        } else {
+            " "
+        };
+        let status = if z.is_active() {
+            String::new()
+        } else {
+            format!(
+                "  ({}: o DNS só responde quando a zona ficar ativa)",
+                z.status
+            )
+        };
+        println!("{mark} {}{status}", z.name);
+    }
+    match (&domain, &chosen) {
+        (None, _) => println!("\nnenhum domínio escolhido: srvctl domain set <zona>"),
+        (Some(d), None) => println!("\no domínio {d} não está em nenhuma zona deste token"),
+        (Some(d), Some(_)) => println!("\nem uso: {d}"),
+    }
+    Ok(())
+}
+
+fn domain_set(m: &Manager, zona: &str) -> Result<()> {
+    use srv_local::cloudflare;
+    let wanted = zona.trim().trim_end_matches('.').to_ascii_lowercase();
+    if cloudflare::api_token()?.is_some() {
+        let zones = m.zones()?;
+        match cloudflare::zone_for(&wanted, &zones) {
+            Some(z) if !z.is_active() => print(&format!(
+                "aviso: a zona {} está {:?}; o DNS só responde quando ela ficar ativa",
+                z.name, z.status
+            )),
+            Some(_) => {}
+            None if zones.is_empty() => anyhow::bail!("{}", cloudflare::NO_ZONES_HELP),
+            None => anyhow::bail!(
+                "{wanted} não está em nenhuma zona deste token; zonas: {}",
+                zones
+                    .iter()
+                    .map(|z| z.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    } else {
+        print("aviso: sem API token, não deu para conferir a zona na Cloudflare");
+    }
+    m.set_domain(Some(&wanted), &mut print)
+}
+
+fn cloudflare_login(root: Option<PathBuf>) -> Result<()> {
     use std::io::{BufRead, IsTerminal};
     println!("Crie o token em https://dash.cloudflare.com/profile/api-tokens com:");
     println!("  Conta → Cloudflare Tunnel → Editar");
@@ -333,9 +430,22 @@ fn cloudflare_login() -> Result<()> {
         std::io::stdin().lock().read_line(&mut line)?;
         line
     };
-    srv_local::cloudflare::login(&token)?;
-    println!("Token conferido e guardado no Gerenciador de Credenciais do Windows.");
-    println!("Agora: srvctl cloudflare sync");
+    // Sem pasta de instâncias só dá para guardar o token.
+    let Ok(m) = manager(root) else {
+        let zones = srv_local::cloudflare::login(&token)?;
+        println!("Token conferido e guardado no Gerenciador de Credenciais do Windows.");
+        println!(
+            "Zonas: {}",
+            zones
+                .iter()
+                .map(|z| z.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        println!("Agora: srvctl root <pasta> e srvctl domain set <zona>");
+        return Ok(());
+    };
+    m.connect_cloudflare(&token, &mut print)?;
     Ok(())
 }
 
@@ -372,15 +482,17 @@ fn autostart(action: Toggle) -> Result<()> {
 
 fn list(m: &Manager) -> Result<()> {
     let (statuses, problems) = m.statuses()?;
+    let domain = m.domain()?.map(|(d, _)| d);
     println!(
         "{:<20} {:<6} {:<13} {:<28} DESCRIÇÃO",
         "INSTÂNCIA", "BOOT", "ESTADO", "ROTA"
     );
     for s in &statuses {
         let mf = &s.instance.manifest;
-        let route = match (&mf.route, &mf.gateway) {
-            (Some(r), _) => format!("{} → {}", r.subdomain, r.upstream),
-            (None, Some(g)) => format!("*.{}", g.domain),
+        let route = match (&mf.route, s.instance.is_gateway(), &domain) {
+            (Some(r), _, _) => format!("{} → {}", r.subdomain, r.upstream),
+            (None, true, Some(d)) => format!("*.{d}"),
+            (None, true, None) => "sem domínio".into(),
             _ => "—".into(),
         };
         let running = s.containers.iter().filter(|c| c.is_running()).count();
@@ -399,6 +511,11 @@ fn list(m: &Manager) -> Result<()> {
     }
     for (path, problem) in problems {
         eprintln!("aviso: {}: {problem}", path.display());
+    }
+    if domain.is_none() {
+        eprintln!(
+            "aviso: nenhum domínio escolhido; nada é publicado (srvctl cloudflare zones e srvctl domain set <zona>)"
+        );
     }
     Ok(())
 }

@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use crate::cloudflare;
+use crate::cloudflare::{self, Zone, ZoneChoice};
+use crate::config::{Config, DomainSource};
 use crate::docker::{self, Compose, Container, Sink};
 use crate::gateway;
 use crate::instance::{self, Instance, Inventory, Problems};
@@ -94,6 +95,93 @@ impl Manager {
         instance::discover(&self.root)
     }
 
+    /// O domínio em uso e de onde veio (só lê; nada é gravado).
+    pub fn domain(&self) -> Result<Option<(String, DomainSource)>> {
+        let legacy = gateway::legacy_domain(&self.inventory()?);
+        Ok(Config::load()?.resolve_domain(legacy.as_deref()))
+    }
+
+    fn domain_name(&self) -> Result<Option<String>> {
+        Ok(self.domain()?.map(|(d, _)| d))
+    }
+
+    /// Grava o `config.toml`, levando junto o domínio legado do gateway se o
+    /// arquivo ainda não tem um (a migração acontece aqui, na primeira gravação).
+    pub fn save_config(&self, cfg: &mut Config) -> Result<()> {
+        if let Ok(inventory) = self.inventory() {
+            cfg.adopt_legacy_domain(gateway::legacy_domain(&inventory).as_deref());
+        }
+        cfg.save()
+    }
+
+    /// Escolhe o domínio (ou tira, com `None`) e sincroniza: os sites e as
+    /// rotas vão para o domínio novo e o DNS do antigo sai na sincronização.
+    pub fn set_domain(&self, domain: Option<&str>, sink: Sink) -> Result<()> {
+        let domain = domain.map(|d| d.trim().trim_end_matches('.').to_ascii_lowercase());
+        if let Some(d) = &domain {
+            anyhow::ensure!(
+                crate::manifest::is_valid_domain(d),
+                "domínio inválido {d:?}: use algo como exemplo.com"
+            );
+        }
+        let inventory = self.inventory()?;
+        let legacy = gateway::legacy_domain(&inventory);
+        let mut cfg = Config::load()?;
+        let changed = cfg.switch_domain(domain.clone(), legacy.as_deref());
+        cfg.save()?;
+        match &domain {
+            Some(d) if changed => sink(&format!("domínio: {d}")),
+            Some(d) => sink(&format!("domínio: {d} (já era esse)")),
+            None => sink("domínio: nenhum (o túnel não sobe e nada é publicado)"),
+        }
+        self.sync_sites(&inventory, true, sink)
+    }
+
+    /// As zonas que o API token guardado enxerga.
+    pub fn zones(&self) -> Result<Vec<Zone>> {
+        let token = cloudflare::api_token()?.with_context(|| {
+            format!(
+                "sem API token da Cloudflare: rode `srvctl cloudflare login` (ou defina {})",
+                cloudflare::TOKEN_ENV
+            )
+        })?;
+        cloudflare::list_zones(&token)
+    }
+
+    /// Confere e guarda o token, escolhe o domínio pelas zonas (veja
+    /// [`cloudflare::choose_zone`]) e sincroniza. Devolve as zonas visíveis.
+    pub fn connect_cloudflare(&self, token: &str, sink: Sink) -> Result<Vec<Zone>> {
+        let zones = cloudflare::login(token)?;
+        sink("» token conferido e guardado no Gerenciador de Credenciais");
+        self.apply_zones(&zones, sink)?;
+        self.sync_sites(&self.inventory()?, true, sink)?;
+        Ok(zones)
+    }
+
+    /// Decide o domínio a partir das zonas; com uma só, ela vira o domínio.
+    pub fn apply_zones(&self, zones: &[Zone], sink: Sink) -> Result<ZoneChoice> {
+        let current = self.domain_name()?;
+        let choice = cloudflare::choose_zone(current.as_deref(), zones);
+        match &choice {
+            ZoneChoice::NoZones => anyhow::bail!("{}", cloudflare::NO_ZONES_HELP),
+            ZoneChoice::Keep(d) => sink(&format!("cloudflare: domínio {d} confirmado no token")),
+            ZoneChoice::Pick(d) => {
+                sink(&format!(
+                    "cloudflare: uma zona só no token, {d} vira o domínio"
+                ));
+                let mut cfg = Config::load()?;
+                let legacy = gateway::legacy_domain(&self.inventory()?);
+                cfg.switch_domain(Some(d.clone()), legacy.as_deref());
+                cfg.save()?;
+            }
+            ZoneChoice::Choose => sink(&format!(
+                "cloudflare: {} zonas no token; escolha o domínio no painel ou com `srvctl domain set <zona>`",
+                zones.len()
+            )),
+        }
+        Ok(choice)
+    }
+
     /// O Compose da instância; o do gateway leva o token do túnel guardado, que
     /// vale mais que o `TUNNEL_TOKEN` do `.env`.
     fn compose(instance: &Instance) -> Compose {
@@ -104,6 +192,24 @@ impl Manager {
             return compose.with_env("TUNNEL_TOKEN", token);
         }
         compose
+    }
+
+    /// Sobe a instância. O gateway sem domínio escolhido sobe só o nginx: o
+    /// túnel não tem o que publicar.
+    fn compose_up(instance: &Instance, domain: Option<&str>, sink: Sink) -> Result<()> {
+        if !instance.is_gateway() || domain.is_some() {
+            return Self::compose(instance).up(sink);
+        }
+        sink("aviso: sem domínio escolhido; o gateway sobe sem o túnel (srvctl domain set <zona>)");
+        let mut compose = Self::compose(instance);
+        if cloudflare::cached_tunnel_token().ok().flatten().is_none() {
+            // O compose exige TUNNEL_TOKEN mesmo para subir só o nginx.
+            compose = compose.with_env("TUNNEL_TOKEN", "sem-dominio");
+        }
+        docker::stream(
+            &mut compose.cmd(["up", "-d", "--pull", "missing", "nginx"]),
+            sink,
+        )
     }
 
     /// Estado de todas as instâncias. Sem Docker, tudo vem `Unknown`.
@@ -141,10 +247,11 @@ impl Manager {
             sink(&format!("aviso: {}: {problem}", path.display()));
         }
         self.sync_sites(&inventory, false, sink)?;
+        let domain = self.domain_name()?;
         let mut failed = Vec::new();
         for instance in inventory.instances.iter().filter(|i| i.manifest.enabled) {
             sink(&format!("» subindo {}", instance.name));
-            if let Err(err) = Self::compose(instance).up(sink) {
+            if let Err(err) = Self::compose_up(instance, domain.as_deref(), sink) {
                 sink(&format!("erro em {}: {err:#}", instance.name));
                 failed.push(instance.name.clone());
             }
@@ -161,6 +268,7 @@ impl Manager {
         let inventory = self.inventory()?;
         let instance = inventory.require(name)?;
         docker::ensure_engine(ENGINE_TIMEOUT, sink)?;
+        let domain = self.domain_name()?;
         if !instance.is_gateway()
             && let Some(gw) = inventory.gateway()
         {
@@ -173,17 +281,18 @@ impl Manager {
                     "» subindo {} antes (cria a rede srv-local)",
                     gw.name
                 ));
-                if cloudflare::cached_tunnel_token()?.is_none() {
+                if domain.is_some() && cloudflare::cached_tunnel_token()?.is_none() {
                     self.sync_cloudflare(&inventory, false, sink)?;
                 }
-                Self::compose(gw).up(sink)?;
+                Self::compose_up(gw, domain.as_deref(), sink)?;
             }
         }
-        if instance.is_gateway() && cloudflare::cached_tunnel_token()?.is_none() {
+        if instance.is_gateway() && domain.is_some() && cloudflare::cached_tunnel_token()?.is_none()
+        {
             self.sync_cloudflare(&inventory, false, sink)?;
         }
         sink(&format!("» subindo {name}"));
-        Self::compose(instance).up(sink)
+        Self::compose_up(instance, domain.as_deref(), sink)
     }
 
     pub fn down(&self, name: &str, sink: Sink) -> Result<()> {
@@ -237,8 +346,9 @@ impl Manager {
 
     /// Túnel, rotas e DNS na Cloudflare pela API (veja [`cloudflare::sync`]).
     ///
-    /// Sem API token não faz nada, a não ser com `strict`, que vira erro; sem
-    /// `strict`, uma falha da API só vira aviso, para não segurar o boot.
+    /// Sem domínio escolhido não faz nada além de avisar. Sem API token não faz
+    /// nada, a não ser com `strict`, que vira erro; sem `strict`, uma falha da
+    /// API só vira aviso, para não segurar o boot.
     /// Se o token do túnel mudou e o gateway está de pé, recria o `cloudflared`.
     pub fn sync_cloudflare(
         &self,
@@ -258,12 +368,22 @@ impl Manager {
         let gw = inventory.gateway().context("sem gateway")?;
         let settings = gw
             .manifest
-            .gateway
-            .as_ref()
-            .context("gateway sem domínio")?;
-        let hostnames = gateway::hostnames(inventory, &settings.domain);
+            .gateway_settings()
+            .context("gateway sem [gateway]")?;
+        let legacy = gateway::legacy_domain(inventory);
+        let mut cfg = Config::load()?;
+        let Some((domain, source)) = cfg.resolve_domain(legacy.as_deref()) else {
+            sink(
+                "aviso: cloudflare: nenhum domínio escolhido; nada sincronizado \
+                 (escolha um no painel ou com `srvctl domain set <zona>`)",
+            );
+            return Ok(None);
+        };
+        let hostnames = gateway::hostnames(inventory, &domain);
         let before = cloudflare::cached_tunnel_token().ok().flatten();
-        let report = match cloudflare::sync(&api_token, settings, &hostnames, sink) {
+        let stale = cfg.stale_domains.clone();
+        let result = cloudflare::sync(&api_token, &settings, &domain, &stale, &hostnames, sink);
+        let report = match result {
             Ok(report) => report,
             Err(err) if !strict => {
                 sink(&format!("aviso: cloudflare: {err:#}"));
@@ -271,6 +391,12 @@ impl Manager {
             }
             Err(err) => return Err(err),
         };
+        let migrated = source == DomainSource::Legacy && cfg.adopt_legacy_domain(legacy.as_deref());
+        let before_len = cfg.stale_domains.len();
+        cfg.stale_domains.retain(|d| !report.cleaned.contains(d));
+        if migrated || cfg.stale_domains.len() != before_len {
+            cfg.save()?;
+        }
         if before.as_deref() != Some(report.tunnel_token.as_str()) {
             let compose = Self::compose(gw);
             if docker::engine_ready()
@@ -289,7 +415,8 @@ impl Manager {
     /// token); com `reload`, recarrega o nginx se algo mudou.
     pub fn sync_sites(&self, inventory: &Inventory, reload: bool, sink: Sink) -> Result<()> {
         self.sync_cloudflare(inventory, false, sink)?;
-        let report = gateway::sync_sites(inventory)?;
+        let domain = self.domain_name()?;
+        let report = gateway::sync_sites(inventory, domain.as_deref())?;
         for path in &report.written {
             sink(&format!("site gerado: {}", file_name(path)));
         }
