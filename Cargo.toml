@@ -46,3 +46,6 @@ all = { level = "warn", priority = -1 }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[target."cfg(windows)".dependencies]
+winreg = "0.56.0"

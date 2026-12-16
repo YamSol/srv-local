@@ -1,5 +1,6 @@
 //! Núcleo do srv-local: tudo que o app de bandeja e o `srvctl` compartilham.
 //!
+//! - [`autostart`]: subir com o Windows (registro);
 //! - [`config`]: onde ficam as instâncias e os arquivos do app;
 //! - [`manifest`]: o `srv.toml` de cada instância;
 //! - [`instance`]: descoberta das instâncias em disco;
@@ -9,6 +10,7 @@
 //! - [`manager`]: as operações que o app e o `srvctl` oferecem;
 //! - [`journal`]: log em arquivo.
 
+pub mod autostart;
 pub mod config;
 pub mod docker;
 pub mod gateway;
