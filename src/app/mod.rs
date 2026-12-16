@@ -79,6 +79,14 @@ impl Shell {
                 }
             }
             Command::ToggleAutostart => self.toggle_autostart(),
+            Command::AppUpdate => {
+                let available = self.backend.state().app_update.available().is_some();
+                self.backend.submit(if available {
+                    Job::InstallAppUpdate
+                } else {
+                    Job::CheckAppUpdate
+                });
+            }
         }
         Flow::Continue
     }
@@ -115,12 +123,18 @@ impl Shell {
 
     /// Reflete o estado no ícone e no tooltip da bandeja.
     fn update_tray(&self) {
-        let (led, summary) = {
+        let (led, summary, update) = {
             let s = self.backend.state();
-            (s.led(), s.summary())
+            (
+                s.led(),
+                s.summary(),
+                s.app_update.available().map(str::to_owned),
+            )
         };
         if let Some(tray) = &self.tray {
-            tray.borrow_mut().show(led, &summary);
+            let mut tray = tray.borrow_mut();
+            tray.show(led, &summary);
+            tray.set_update(update.as_deref());
         }
     }
 }

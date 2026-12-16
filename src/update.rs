@@ -8,7 +8,9 @@
 
 use anyhow::{Context, Result};
 use velopack::sources::GithubSource;
-use velopack::{UpdateCheck, UpdateInfo, UpdateManager};
+use velopack::{UpdateCheck, UpdateManager};
+
+pub use velopack::UpdateInfo;
 
 /// De onde vêm as releases.
 pub const REPO_URL: &str = "https://github.com/YamSol/srv-local";

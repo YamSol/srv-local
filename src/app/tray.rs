@@ -11,6 +11,8 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 use super::icon::{self, Led};
 
+const UPDATE_IDLE: &str = "Procurar atualização";
+
 /// O que o usuário pediu pela bandeja (ou por outra cópia do app).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -20,6 +22,8 @@ pub enum Command {
     OpenFolder,
     OpenLog,
     ToggleAutostart,
+    /// Procura versão nova, ou instala a que já achou.
+    AppUpdate,
     Quit,
 }
 
@@ -30,12 +34,15 @@ struct Ids {
     folder: MenuId,
     log: MenuId,
     autostart: MenuId,
+    update: MenuId,
     quit: MenuId,
 }
 
 pub struct Tray {
     icon: TrayIcon,
     autostart: CheckMenuItem,
+    update: MenuItem,
+    update_label: String,
     led: Option<Led>,
     tooltip: String,
 }
@@ -76,6 +83,7 @@ impl Tray {
         let folder = MenuItem::new("Abrir pasta das instâncias", true, None);
         let log = MenuItem::new("Abrir log", true, None);
         let autostart = CheckMenuItem::new("Subir com o Windows", true, autostart_on, None);
+        let update = MenuItem::new(UPDATE_IDLE, true, None);
         let quit = MenuItem::new("Sair (containers continuam)", true, None);
 
         let menu = Menu::new();
@@ -88,6 +96,7 @@ impl Tray {
             &folder,
             &log,
             &autostart,
+            &update,
             &PredefinedMenuItem::separator(),
             &quit,
         ])?;
@@ -99,6 +108,7 @@ impl Tray {
             folder: folder.id().clone(),
             log: log.id().clone(),
             autostart: autostart.id().clone(),
+            update: update.id().clone(),
             quit: quit.id().clone(),
         };
         MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
@@ -115,6 +125,8 @@ impl Tray {
                 Command::OpenLog
             } else if *id == ids.autostart {
                 Command::ToggleAutostart
+            } else if *id == ids.update {
+                Command::AppUpdate
             } else if *id == ids.quit {
                 Command::Quit
             } else {
@@ -133,6 +145,8 @@ impl Tray {
         Ok(Self {
             icon,
             autostart,
+            update,
+            update_label: UPDATE_IDLE.into(),
             led: Some(Led::Off),
             tooltip: "srv-local".into(),
         })
@@ -154,6 +168,18 @@ impl Tray {
 
     pub fn set_autostart_checked(&self, on: bool) {
         self.autostart.set_checked(on);
+    }
+
+    /// Mostra no menu a versão nova, se houver.
+    pub fn set_update(&mut self, available: Option<&str>) {
+        let label = match available {
+            Some(version) => format!("Atualizar para {version}"),
+            None => UPDATE_IDLE.to_owned(),
+        };
+        if self.update_label != label {
+            self.update.set_text(&label);
+            self.update_label = label;
+        }
     }
 }
 

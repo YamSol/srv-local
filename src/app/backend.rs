@@ -54,7 +54,39 @@ pub enum Job {
     /// Confere e guarda o API token da Cloudflare, depois sincroniza.
     CloudflareLogin(Secret),
     CloudflareLogout,
+    /// Consulta se há versão nova do próprio app.
+    CheckAppUpdate,
+    /// Baixa a versão nova e reinicia o app nela.
+    InstallAppUpdate,
 }
+
+/// Estado da atualização do próprio app.
+#[derive(Debug, Clone, Default)]
+pub enum AppUpdate {
+    /// Ainda não consultou.
+    #[default]
+    Unknown,
+    /// Rodando fora de uma instalação do Setup.
+    NotInstalled,
+    UpToDate,
+    Available {
+        version: String,
+        info: Box<srv_local::update::UpdateInfo>,
+    },
+    Failed(String),
+}
+
+impl AppUpdate {
+    pub fn available(&self) -> Option<&str> {
+        match self {
+            AppUpdate::Available { version, .. } => Some(version),
+            _ => None,
+        }
+    }
+}
+
+/// De quanto em quanto tempo o app procura versão nova.
+const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 impl Job {
     fn title(&self) -> String {
@@ -73,6 +105,8 @@ impl Job {
             Job::SetRoot(_) => "trocar pasta de instâncias".into(),
             Job::CloudflareLogin(_) => "conectar a Cloudflare".into(),
             Job::CloudflareLogout => "desconectar a Cloudflare".into(),
+            Job::CheckAppUpdate => "procurar atualização".into(),
+            Job::InstallAppUpdate => "atualizar o srv-local".into(),
         }
     }
 }
@@ -119,6 +153,8 @@ pub struct Shared {
     pub window_open: bool,
     /// Há API token da Cloudflare guardado (ou na variável de ambiente).
     pub cloudflare: bool,
+    /// Versão nova do próprio app.
+    pub app_update: AppUpdate,
 }
 
 impl Shared {
@@ -159,6 +195,9 @@ impl Shared {
     pub fn summary(&self) -> String {
         if let Some(busy) = &self.busy {
             return format!("srv-local — {busy}…");
+        }
+        if let Some(version) = self.app_update.available() {
+            return format!("srv-local — versão {version} disponível");
         }
         match self.engine {
             Some(true) => {
@@ -237,6 +276,18 @@ impl Backend {
             .name("poller".into())
             .spawn(move || poller.poll())
             .expect("thread de estado");
+        let updater = backend.clone();
+        std::thread::Builder::new()
+            .name("updates".into())
+            .spawn(move || {
+                // Deixa o boot andar antes da primeira consulta.
+                std::thread::sleep(Duration::from_secs(60));
+                loop {
+                    updater.check_app_update();
+                    std::thread::sleep(UPDATE_EVERY);
+                }
+            })
+            .expect("thread de atualização");
         backend
     }
 
@@ -290,6 +341,26 @@ impl Backend {
         self.waker.wake();
     }
 
+    /// Uma linha no console do painel (e no log).
+    fn say(&self, text: &str) {
+        self.state().push(LineKind::Info, text);
+        self.waker.wake();
+    }
+
+    /// Consulta as releases e guarda o resultado; falha vira estado, não erro.
+    fn check_app_update(&self) -> AppUpdate {
+        use srv_local::update::{self, Check};
+        let state = match update::check() {
+            Ok(Check::NotInstalled) => AppUpdate::NotInstalled,
+            Ok(Check::UpToDate { .. }) => AppUpdate::UpToDate,
+            Ok(Check::Available { version, info, .. }) => AppUpdate::Available { version, info },
+            Err(err) => AppUpdate::Failed(format!("{err:#}")),
+        };
+        self.state().app_update = state.clone();
+        self.waker.wake();
+        state
+    }
+
     fn poll(&self) {
         loop {
             self.refresh();
@@ -335,6 +406,41 @@ impl Backend {
             srv_local::cloudflare::logout()?;
             return Ok(());
         }
+        if let Job::CheckAppUpdate = job {
+            return match self.check_app_update() {
+                AppUpdate::NotInstalled => {
+                    anyhow::bail!("este srv-local não foi instalado pelo Setup")
+                }
+                AppUpdate::UpToDate => {
+                    self.say("já está na versão mais nova");
+                    Ok(())
+                }
+                AppUpdate::Available { version, .. } => {
+                    self.say(&format!("versão {version} disponível"));
+                    Ok(())
+                }
+                AppUpdate::Failed(err) => anyhow::bail!(err),
+                AppUpdate::Unknown => Ok(()),
+            };
+        }
+        if let Job::InstallAppUpdate = job {
+            let (current, background) = {
+                let s = self.state();
+                (s.app_update.clone(), !s.window_open)
+            };
+            let current = match current {
+                AppUpdate::Available { .. } => current,
+                _ => self.check_app_update(),
+            };
+            let AppUpdate::Available { version, info } = current else {
+                anyhow::bail!("não há versão nova para instalar");
+            };
+            self.say(&format!(
+                "» baixando {version}; o app reinicia sozinho, os containers continuam"
+            ));
+            // Só volta se der erro: se der certo, o processo sai e o Velopack reabre.
+            return srv_local::update::install(&info, background);
+        }
         let m = self
             .manager()
             .ok_or_else(|| anyhow::anyhow!("pasta de instâncias não definida"))?;
@@ -378,7 +484,10 @@ impl Backend {
                 m.sync_cloudflare(&m.inventory()?, true, &mut sink)?;
                 m.sync_sites(&m.inventory()?, true, &mut sink)
             }
-            Job::SetRoot(_) | Job::CloudflareLogout => unreachable!("tratado acima"),
+            Job::SetRoot(_)
+            | Job::CloudflareLogout
+            | Job::CheckAppUpdate
+            | Job::InstallAppUpdate => unreachable!("tratado acima"),
         }
     }
 }
