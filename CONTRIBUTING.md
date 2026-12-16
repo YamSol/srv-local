@@ -11,7 +11,7 @@ cargo run --bin srvctl -- --help
 ## Fluxo de git
 
 - Nada vai direto na `main`: cada mudança sai de um branch (`feat/…`, `fix/…`, `chore/…`, `docs/…`, `ci/…`) e entra por pull request.
-- O CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) precisa passar: `cargo fmt --check`, `cargo clippy` sem warnings, `cargo test` e build de release.
+- O CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) precisa passar: `cargo fmt --check`, `cargo clippy` sem warnings, `cargo test` (o build de release roda só na `main` e na tag).
 - O PR entra por *rebase*, para a `main` guardar os commits um a um.
 
 ## Commits
