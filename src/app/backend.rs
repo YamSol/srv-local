@@ -155,6 +155,8 @@ pub struct Shared {
     pub cloudflare: bool,
     /// Versão nova do próprio app.
     pub app_update: AppUpdate,
+    /// Domínio-base em uso; `None` enquanto nenhum foi escolhido.
+    pub domain: Option<String>,
 }
 
 impl Shared {
@@ -323,11 +325,17 @@ impl Backend {
     /// Pergunta o estado ao Docker agora.
     pub fn refresh(&self) {
         let engine = docker::engine_ready();
-        let result = self.manager().map(|m| m.statuses());
+        let manager = self.manager();
+        let result = manager.as_ref().map(|m| m.statuses());
+        let domain = manager
+            .as_ref()
+            .and_then(|m| m.domain().ok().flatten())
+            .map(|(d, _)| d);
         let cloudflare = srv_local::cloudflare::api_token().is_ok_and(|t| t.is_some());
         let mut s = self.state();
         s.engine = Some(engine);
         s.cloudflare = cloudflare;
+        s.domain = domain;
         s.last_refresh = Some(Instant::now());
         match result {
             Some(Ok((statuses, problems))) => {
@@ -397,8 +405,8 @@ impl Backend {
     fn execute(&self, job: Job) -> anyhow::Result<()> {
         if let Job::SetRoot(path) = job {
             let mut cfg = Config::load()?;
-            cfg.root = Some(path);
-            cfg.save()?;
+            cfg.root = Some(path.clone());
+            Manager::new(path).save_config(&mut cfg)?;
             self.load_root();
             return Ok(());
         }
@@ -478,12 +486,7 @@ impl Backend {
                 });
                 Ok(())
             }
-            Job::CloudflareLogin(token) => {
-                srv_local::cloudflare::login(&token.0)?;
-                sink("» token conferido e guardado no Gerenciador de Credenciais");
-                m.sync_cloudflare(&m.inventory()?, true, &mut sink)?;
-                m.sync_sites(&m.inventory()?, true, &mut sink)
-            }
+            Job::CloudflareLogin(token) => m.connect_cloudflare(&token.0, &mut sink).map(drop),
             Job::SetRoot(_)
             | Job::CloudflareLogout
             | Job::CheckAppUpdate

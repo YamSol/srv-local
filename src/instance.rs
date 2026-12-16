@@ -160,7 +160,7 @@ mod tests {
         make(
             root.path(),
             "gateway",
-            Some("kind = \"gateway\"\norder = 999\n[gateway]\ndomain = \"myptr.cc\""),
+            Some("kind = \"gateway\"\norder = 999\n[gateway]\ndomain = \"exemplo.com\""),
         );
         let inv = discover(root.path()).unwrap();
         let names: Vec<_> = inv.instances.iter().map(|i| i.name.as_str()).collect();
