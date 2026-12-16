@@ -4,6 +4,9 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Corrigido
+- O link da rota na ficha da instância não abria o navegador.
+
 ## [0.2.1] - 2026-12-16
 
 ### Corrigido
