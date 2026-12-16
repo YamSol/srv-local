@@ -113,6 +113,8 @@ struct Window {
     root_input: String,
     /// Token da Cloudflare sendo digitado; limpo ao enviar.
     cf_token: String,
+    /// Mostra o token em claro no campo.
+    cf_show: bool,
     /// Modo snapshot e quantos quadros já foram desenhados.
     snapshot: Option<(Snapshot, u32)>,
     snapshot_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -132,6 +134,7 @@ impl Window {
             confirm_remove: None,
             root_input: String::new(),
             cf_token: String::new(),
+            cf_show: false,
             snapshot: None,
             snapshot_done: Default::default(),
         }
@@ -868,17 +871,33 @@ impl Window {
         ui.add_space(16.0);
         caption(ui, "2 · COLE O TOKEN");
         ui.add_space(4.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut self.cf_token)
-                .password(true)
-                .hint_text("token da API")
-                .desired_width(420.0),
-        );
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.cf_token)
+                    .password(!self.cf_show)
+                    .font(theme::mono(13.0))
+                    .hint_text("clique e cole com Ctrl+V")
+                    .desired_width(420.0),
+            );
+            let toggle = if self.cf_show { "ESCONDER" } else { "MOSTRAR" };
+            if flat_button(ui, toggle, Tone::Plain).clicked() {
+                self.cf_show = !self.cf_show;
+            }
+        });
+        ui.add_space(4.0);
+        // O campo mascara o token; o contador mostra que algo foi colado.
+        let len = self.cf_token.trim().chars().count();
+        let (text, color) = match len {
+            0 => ("vazio".to_owned(), TEXT_DIM),
+            n => (format!("{n} caracteres colados"), AMBER),
+        };
+        ui.label(RichText::new(text).font(theme::mono(11.5)).color(color));
         ui.add_space(12.0);
-        let ready = !self.cf_token.trim().is_empty();
+        let ready = len > 0;
         ui.add_enabled_ui(ready, |ui| {
             if flat_button(ui, "CONECTAR", Tone::Amber).clicked() {
                 let token = std::mem::take(&mut self.cf_token);
+                self.cf_show = false;
                 self.submit(Job::CloudflareLogin(Secret(token.trim().to_owned())));
             }
         });
