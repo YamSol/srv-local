@@ -3,7 +3,7 @@
 Servidor de casa: projetos em Docker Compose expostos pela Cloudflare em subdomínios de `myptr.cc`, gerenciados por um app em Rust que fica na bandeja do Windows.
 
 ```
-Internet → Cloudflare (myptr.cc, *.myptr.cc) → cloudflared → nginx → instância
+Internet → Cloudflare (<sub>.myptr.cc) → cloudflared → nginx → instância
 ```
 
 O app substitui o que antes era feito à mão: ligar o Docker no login, subir os projetos em ordem, escrever o site do nginx de cada subdomínio, atualizar imagens, olhar logs e criar projetos novos.
@@ -21,7 +21,7 @@ Instâncias hoje:
 
 | Instância | O que é | Endereço | Ligada |
 |---|---|---|---|
-| [`gateway`](instances/gateway/) | Túnel Cloudflare + nginx | `*.myptr.cc` | sim |
+| [`gateway`](instances/gateway/) | Túnel Cloudflare + nginx | `<sub>.myptr.cc` | sim |
 | [`openlift-backend`](instances/openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | https://openlift.myptr.cc | sim |
 
 ## O app
@@ -53,13 +53,37 @@ srvctl enable openlift-backend    # liga: sobe, entra no boot e no gateway
 srvctl disable openlift-backend   # desliga: sai do gateway, para e não sobe mais
 srvctl new blog --image nginx:alpine --port 80 --subdomain blog --description "Meu blog"
 srvctl remove blog                # para e move a pasta para instances/_removidas/
-srvctl sync                       # regenera os sites do gateway e recarrega o nginx
+srvctl sync                       # regenera os sites, recarrega o nginx e sincroniza a Cloudflare
 srvctl boot                       # o que roda no login
 srvctl root                       # mostra de onde vêm as instâncias
 srvctl root C:\caminho\instances  # grava a pasta no config.toml
 ```
 
 Tudo que o `srvctl` e o app fazem vai para `%LOCALAPPDATA%\srv-local\srv-local.log`.
+
+## Cloudflare sem painel
+
+O srv-local cuida do lado Cloudflare pela API: cria o túnel (`[gateway] tunnel`, padrão `srv`) se não existir, deixa as rotas dele iguais às instâncias publicadas, cria o CNAME `<sub>.myptr.cc` de cada uma e passa o token do túnel ao `cloudflared`. Só é preciso um API token, uma vez:
+
+```powershell
+srvctl cloudflare login     # pede o token sem mostrar; guarda no Gerenciador de Credenciais
+srvctl cloudflare sync      # cria/ajusta túnel, rotas e DNS agora
+srvctl cloudflare status    # há token? há token do túnel guardado?
+srvctl cloudflare logout
+```
+
+Ou no painel: **CLOUDFLARE · CONECTAR** no topo.
+
+![Tela de conexão com a Cloudflare](docs/img/cloudflare.png)
+
+Permissões do token (em [API Tokens](https://dash.cloudflare.com/profile/api-tokens)): **Conta → Cloudflare Tunnel → Editar**, **Zona → DNS → Editar** e **Zona → Zona → Ler**. `CLOUDFLARE_API_TOKEN` no ambiente tem prioridade sobre o token guardado.
+
+Daí em diante, ligar, desligar, criar ou remover uma instância já publica ou tira o endereço dela. Detalhes:
+
+- **Um nome por instância, sem curinga.** O certificado grátis da Cloudflare cobre só um nível (`openlift.myptr.cc` sim, `openlift.srv.myptr.cc` não).
+- **O túnel é do srv-local.** As rotas dele são reescritas a cada sincronização; rotas criadas à mão no painel somem.
+- **DNS com cuidado.** O srv-local só apaga registros com o comentário `gerenciado pelo srv-local`. CNAME de outro túnel é reapontado; qualquer outro registro com o mesmo nome vira erro, sem mexer.
+- **Sem internet no boot**, o gateway sobe com o token do túnel guardado da última vez. Sem API token, vale o `TUNNEL_TOKEN` do `instances/gateway/.env`, como antes.
 
 ## Subir com o Windows
 
