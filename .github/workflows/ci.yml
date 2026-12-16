@@ -1,0 +1,39 @@
+# Formatação, lint, testes e build em todo PR e em todo push na main.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    name: fmt · clippy · test · build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Mesma toolchain do mise.toml que se usa em casa.
+      - uses: jdx/mise-action@v5
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatação
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked
+
+      - name: Testes
+        run: cargo test --locked
+
+      - name: Build de release
+        run: cargo build --release --locked
