@@ -1,25 +1,68 @@
+# srv-local
 
-## Subir junto com o Windows
+Servidor de casa: projetos em Docker Compose expostos pela Cloudflare em subdomínios de `myptr.cc`, gerenciados por um app em Rust que fica na bandeja do Windows.
 
-```powershell
-pwsh -File scripts/install-startup.ps1
+```
+Internet → Cloudflare (myptr.cc, *.myptr.cc) → cloudflared → nginx → instância
 ```
 
-Cria o atalho `srv-local.lnk` na pasta Inicializar (`shell:startup`). No login, o [`scripts/start.ps1`](scripts/start.ps1) liga o Docker Desktop se precisar, espera até 5 minutos ele responder e sobe o `gateway` e o `openlift-backend`. Log em `%LOCALAPPDATA%\srv-local\start.log`. Para desfazer, apague o atalho.
-kend/`](openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | https://openlift.myptr.cc |
+O app substitui o que antes era feito à mão: ligar o Docker no login, subir os projetos em ordem, escrever o site do nginx de cada subdomínio, atualizar imagens, olhar logs e criar projetos novos.
+
+## Conceitos
+
+| | |
+|---|---|
+| **Instância** | Uma pasta em [`instances/`](instances/) com `compose.yaml` e `srv.toml`. É um projeto do Compose. |
+| **`srv.toml`** | O que o app sabe da instância: descrição, se está ligada, ordem de subida e a rota opcional. Veja [docs/instancias.md](docs/instancias.md). |
+| **Gateway** | A instância [`gateway`](instances/gateway/) (cloudflared + nginx). Sobe primeiro e cria a rede `srv-local`. |
+| **Ligada** | Sobe no login e, se tiver `[route]`, ganha site no gateway. Desligada fica parada e fora do gateway. |
+
+Instâncias hoje:
+
+| Instância | O que é | Endereço | Ligada |
+|---|---|---|---|
+| [`gateway`](instances/gateway/) | Túnel Cloudflare + nginx | `*.myptr.cc` | sim |
+| [`openlift-backend`](instances/openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | https://openlift.myptr.cc | não |
+
+## `srvctl`
+
+O mesmo que o app faz, pelo terminal.
+
+```powershell
+srvctl ls                         # instâncias, se sobem no boot, estado e rota
+srvctl up openlift-backend        # sobe (o gateway antes, se preciso)
+srvctl down openlift-backend      # para; os volumes ficam
+srvctl update openlift-backend    # pull das imagens e recria o que mudou
+srvctl logs gateway -n 100 -f     # logs, acompanhando
+srvctl enable openlift-backend    # liga: sobe, entra no boot e no gateway
+srvctl disable openlift-backend   # desliga: sai do gateway, para e não sobe mais
+srvctl new blog --image nginx:alpine --port 80 --subdomain blog --description "Meu blog"
+srvctl remove blog                # para e move a pasta para instances/_removidas/
+srvctl sync                       # regenera os sites do gateway e recarrega o nginx
+srvctl boot                       # o que roda no login
+srvctl root                       # mostra de onde vêm as instâncias
+srvctl root C:\caminho\instances  # grava a pasta no config.toml
+```
+
+Tudo que o `srvctl` e o app fazem vai para `%LOCALAPPDATA%\srv-local\srv-local.log`.
 
 ## Subindo do zero
 
-```bash
-cp gateway/.env.example gateway/.env                    # preencha TUNNEL_TOKEN
-cp openlift-backend/.env.example openlift-backend/.env  # preencha POSTGRES_PASSWORD e JWT_SECRET
+```powershell
+mise install                                  # Rust do projeto
+cargo build --release                         # target\release\srv-local.exe e srvctl.exe
 
-# A imagem da API é privada: login no GHCR uma vez
+Copy-Item instances\gateway\.env.example instances\gateway\.env                    # preencha TUNNEL_TOKEN
+Copy-Item instances\openlift-backend\.env.example instances\openlift-backend\.env  # POSTGRES_PASSWORD e JWT_SECRET
+
+# A imagem da API do OpenLift é privada: login no GHCR uma vez
 gh auth refresh -h github.com -s read:packages
 gh auth token | docker login ghcr.io -u <usuario-github> --password-stdin
 
-docker compose -f gateway/compose.yaml up -d            # primeiro: cria a rede srv-local
-docker compose -f openlift-backend/compose.yaml up -d
+.\target\release\srvctl.exe root .\instances
+.\target\release\srvctl.exe boot
 ```
 
-Para adicionar um projeto em outro subdomínio, veja o [README do gateway](gateway/README.md).
+## Desenvolvimento
+
+Fluxo de branches, commits e releases em [CONTRIBUTING.md](CONTRIBUTING.md); mudanças em [CHANGELOG.md](CHANGELOG.md); como o código se organiza em [docs/arquitetura.md](docs/arquitetura.md).
