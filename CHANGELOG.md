@@ -4,7 +4,12 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Mudado
+- Cada instância publicada ganha o próprio hostname (`<sub>.myptr.cc`) em vez de depender de um curinga; `[gateway]` aceita `tunnel` e `origin`.
+
 ### Adicionado
+- Cloudflare pela API: com `srvctl cloudflare login` (ou a tela **Cloudflare** do painel), o srv-local cria o túnel, as rotas e um CNAME por instância e passa o token do túnel ao `cloudflared`, sem painel nem `.env`.
+- Tokens guardados no Gerenciador de Credenciais do Windows.
 - `tools/install.ps1`: instala ou atualiza a partir da release, conferindo o SHA-256, e liga o autostart.
 
 ## [0.1.0] - 2026-12-16
