@@ -2,18 +2,23 @@
 //!
 //! O `srv-local-Setup.exe` da release instala por usuário em
 //! `%LOCALAPPDATA%\SrvLocal` (sem admin), cria atalhos e o desinstalador. Daqui o
-//! app consulta as releases do GitHub, baixa a versão nova (delta quando dá) e
+//! app consulta a última release do GitHub, baixa a versão nova (delta quando dá) e
 //! reinicia nela. Rodando fora de uma instalação do Setup (por exemplo
 //! `cargo run`), tudo isso só responde [`Check::NotInstalled`].
 
 use anyhow::{Context, Result};
-use velopack::sources::GithubSource;
+use velopack::sources::HttpSource;
 use velopack::{UpdateCheck, UpdateManager};
 
 pub use velopack::UpdateInfo;
 
-/// De onde vêm as releases.
-pub const REPO_URL: &str = "https://github.com/YamSol/srv-local";
+/// De onde vêm as atualizações: os arquivos da última release do GitHub.
+///
+/// Pelo endereço de download e não pela API: a API do GitHub limita quem não
+/// se autentica a 60 consultas por hora por IP, e o download não tem esse
+/// limite. A última release traz o `releases.win.json` e os pacotes da versão
+/// (completo e delta), que é tudo o que o Velopack baixa.
+pub const FEED_URL: &str = "https://github.com/YamSol/srv-local/releases/latest/download";
 
 /// Resultado de uma consulta.
 #[derive(Debug, Clone)]
@@ -31,7 +36,7 @@ pub enum Check {
 }
 
 fn manager() -> Result<Option<UpdateManager>> {
-    let source = GithubSource::new(REPO_URL, None, false);
+    let source = HttpSource::new(FEED_URL);
     match UpdateManager::new(source, None, None) {
         Ok(um) => Ok(Some(um)),
         Err(velopack::Error::NotInstalled(_)) => Ok(None),
