@@ -12,24 +12,46 @@ O app substitui o que antes era feito à mão: ligar o Docker no login, subir os
 
 | | |
 |---|---|
-| **Instância** | Uma pasta em [`instances/`](instances/) com `compose.yaml` e `srv.toml`. É um projeto do Compose. |
+| **Pasta de instâncias** | Onde ficam as suas instâncias: por padrão `%USERPROFILE%\srv-local`, fora do repositório do app. Veja [Pasta de instâncias](#pasta-de-instâncias). |
+| **Instância** | Uma subpasta da pasta de instâncias com `compose.yaml` e `srv.toml`. É um projeto do Compose. |
 | **`srv.toml`** | O que o app sabe da instância: descrição, se está ligada, ordem de subida e a rota opcional. Veja [docs/instancias.md](docs/instancias.md). |
-| **Gateway** | A instância [`gateway`](instances/gateway/) (cloudflared + nginx). Sobe primeiro e cria a rede `srv-local`. |
+| **Gateway** | A instância `gateway` (cloudflared + nginx), criada a partir do modelo em [`examples/gateway`](examples/gateway/). Sobe primeiro e cria a rede `srv-local`. |
 | **Ligada** | Sobe no login e, se tiver `[route]`, ganha site no gateway. Desligada fica parada e fora do gateway. |
 | **Domínio** | O domínio-base dos subdomínios, escolhido entre as zonas da sua conta Cloudflare e guardado no `config.toml` do usuário, não no repositório. Veja [Domínio](#domínio). |
 
-Instâncias hoje:
+## Pasta de instâncias
 
-| Instância | O que é | Endereço | Ligada |
-|---|---|---|---|
-| [`gateway`](instances/gateway/) | Túnel Cloudflare + nginx | `<sub>.<domínio>` | sim |
-| [`openlift-backend`](instances/openlift-backend/) | API do [OpenLift](https://github.com/S06-2026-2/Openlift) + Postgres | `https://openlift.<domínio>` | sim |
+As instâncias são suas, não do repositório: o repositório só traz modelos em [`examples/`](examples/) (o gateway e a instância de exemplo [`whoami`](examples/whoami/)). Assim, atualizar o app ou o checkout nunca mexe nos seus `compose.yaml`, `srv.toml` e `.env`, e uma mudança de formato na `main` não quebra a versão instalada.
+
+A pasta é escolhida nesta ordem: a variável `SRV_LOCAL_ROOT`, o `root` do `%APPDATA%\srv-local\config.toml` e, sem nenhum dos dois, `%USERPROFILE%\srv-local`. Na primeira execução sem pasta gravada, o app e o `srvctl` criam `%USERPROFILE%\srv-local` com o gateway do modelo (que vai embutido no executável) e gravam o `root` no `config.toml`. Não há nada para editar. Se a pasta padrão já existir com conteúdo, ela é usada como está.
+
+O padrão fica fora do OneDrive (que sincroniza Documentos e atrapalha as pastas montadas nos containers) e fora de `%LOCALAPPDATA%\SrvLocal`, que o desinstalador apaga.
+
+```powershell
+srvctl root                                   # mostra a pasta e de onde ela veio
+srvctl root D:\srv                            # usa uma pasta que já existe
+srvctl root migrate $env:USERPROFILE\srv-local # copia a pasta atual para outra e passa a usar a nova
+```
+
+### Migrar uma pasta que já existe
+
+Até a 0.4, a pasta de instâncias costumava ser o `instances/` do próprio checkout do repositório. Ele saiu do repositório: migre **antes** de atualizar o checkout, senão o `git pull` apaga os arquivos versionados do gateway que estão em uso.
+
+```powershell
+srvctl self-update                             # root migrate chega depois da 0.4.1
+srvctl root migrate $env:USERPROFILE\srv-local
+srvctl ls                                      # confira; o app da bandeja passa a usar a pasta nova sozinho
+```
+
+`root migrate` copia a pasta inteira (com os `.env`, os sites gerados e `_removidas/`) para o destino, que não pode existir ou tem de estar vazio, e grava o novo `root`. Ele não toca no Docker: os nomes de projeto do Compose (o `name:` ou o nome da pasta, que se mantém) e os volumes continuam os mesmos, então nenhum container para. A pasta antiga fica como estava; apague-a depois de conferir.
+
+Instâncias que montam caminhos relativos à pasta (o gateway monta `./sites`) seguem lendo a pasta antiga até serem recriadas, e o comando lista quais são. Para o gateway, isso quer dizer que rotas novas só chegam ao nginx depois de `srvctl up gateway`, que recria só o nginx, em segundos.
 
 ## O app
 
 `srv-local.exe` vive na bandeja do Windows. No login só o ícone aparece (sem janela) e o boot roda sozinho; clicar no ícone abre o painel, e fechar o painel volta para a bandeja. Abrir o app de novo com ele já rodando só traz a janela.
 
-![Painel com o rack de instâncias e a ficha do openlift-backend](docs/img/painel.png)
+![Painel com o rack de instâncias e a ficha da instância whoami](docs/img/painel.png)
 
 - **Rack**: uma linha por instância, com LED (âmbar aceso no ar, piscando subindo, vermelho com problema, apagado parada), rota, containers rodando e se sobe no boot.
 - **Ficha**: rota (clicável), pasta, containers e as ações — subir/parar, reiniciar, atualizar (pull + up), ligar/desligar, logs, abrir o `.env` e remover.
@@ -46,18 +68,18 @@ O mesmo que o app faz, pelo terminal.
 
 ```powershell
 srvctl ls                         # instâncias, se sobem no boot, estado e rota
-srvctl up openlift-backend        # sobe (o gateway antes, se preciso)
-srvctl down openlift-backend      # para; os volumes ficam
-srvctl update openlift-backend    # pull das imagens e recria o que mudou
-srvctl logs gateway -n 100 -f     # logs, acompanhando
-srvctl enable openlift-backend    # liga: sobe, entra no boot e no gateway
-srvctl disable openlift-backend   # desliga: sai do gateway, para e não sobe mais
 srvctl new blog --image nginx:alpine --port 80 --subdomain blog --description "Meu blog"
-srvctl remove blog                # para e move a pasta para instances/_removidas/
+srvctl up blog                    # sobe (o gateway antes, se preciso)
+srvctl down blog                  # para; os volumes ficam
+srvctl update blog                # pull das imagens e recria o que mudou
+srvctl logs gateway -n 100 -f     # logs, acompanhando
+srvctl enable blog                # liga: sobe, entra no boot e no gateway
+srvctl disable blog               # desliga: sai do gateway, para e não sobe mais
+srvctl remove blog                # para e move a pasta para _removidas/
 srvctl sync                       # regenera os sites, recarrega o nginx e sincroniza a Cloudflare
 srvctl boot                       # o que roda no login
-srvctl root                       # mostra de onde vêm as instâncias
-srvctl root C:\caminho\instances  # grava a pasta no config.toml
+srvctl root                       # mostra a pasta de instâncias e de onde ela vem
+srvctl root migrate D:\srv        # copia a pasta de instâncias para outra e passa a usar a nova
 srvctl domain                     # mostra o domínio em uso
 srvctl domain set exemplo.com     # escolhe o domínio (uma zona do token) e sincroniza
 ```
@@ -107,7 +129,7 @@ Daí em diante, ligar, desligar, criar ou remover uma instância já publica ou 
 - **Um nome por instância, sem curinga.** O certificado grátis da Cloudflare cobre só um nível (`blog.exemplo.com` sim, `blog.srv.exemplo.com` não).
 - **O túnel é do srv-local.** As rotas dele são reescritas a cada sincronização; rotas criadas à mão no painel somem.
 - **DNS com cuidado.** O srv-local só apaga registros com o comentário `gerenciado pelo srv-local`. CNAME de outro túnel é reapontado; qualquer outro registro com o mesmo nome vira erro, sem mexer.
-- **Sem internet no boot**, o gateway sobe com o token do túnel guardado da última vez. Sem API token, vale o `TUNNEL_TOKEN` do `instances/gateway/.env`, como antes.
+- **Sem internet no boot**, o gateway sobe com o token do túnel guardado da última vez. Sem API token, vale o `TUNNEL_TOKEN` do `gateway/.env` na pasta de instâncias, como antes.
 
 ## Subir com o Windows
 
@@ -129,7 +151,7 @@ Baixe e abra o **[SrvLocal-win-Setup.exe](https://github.com/YamSol/srv-local/re
 - liga o autostart (o app sobe com o Windows, só na bandeja);
 - registra o desinstalador em **Configurações → Apps**. Desinstalar tira o autostart e os atalhos; containers, instâncias e tokens ficam.
 
-Na primeira abertura, o painel pede a pasta das instâncias (ou rode `srvctl root <pasta>`).
+Na primeira abertura, o app cria a pasta de instâncias em `%USERPROFILE%\srv-local`, com o gateway pronto ([Pasta de instâncias](#pasta-de-instâncias)). Para usar outra, `srvctl root <pasta>` ou `srvctl root migrate <pasta>`.
 
 Do terminal, sem perguntas (também migra a instalação antiga da 0.2, em `%LOCALAPPDATA%\Programs\srv-local`):
 
@@ -154,16 +176,14 @@ srvctl self-update           # atualiza e reabre o app na bandeja
 mise install                                  # Rust do projeto
 cargo build --release                         # target\release\srv-local.exe e srvctl.exe
 
-Copy-Item instances\gateway\.env.example instances\gateway\.env                    # preencha TUNNEL_TOKEN
-Copy-Item instances\openlift-backend\.env.example instances\openlift-backend\.env  # POSTGRES_PASSWORD e JWT_SECRET
-
-# A imagem da API do OpenLift é privada: login no GHCR uma vez
-gh auth refresh -h github.com -s read:packages
-gh auth token | docker login ghcr.io -u <usuario-github> --password-stdin
-
-.\target\release\srvctl.exe root .\instances
+.\target\release\srvctl.exe root              # cria %USERPROFILE%\srv-local com o gateway, se preciso
+.\target\release\srvctl.exe cloudflare login  # API token; escolhe o domínio se houver uma zona só
+Copy-Item -Recurse examples\whoami $env:USERPROFILE\srv-local\whoami   # opcional: a instância de exemplo
+.\target\release\srvctl.exe enable whoami     # whoami.<seu domínio>
 .\target\release\srvctl.exe boot
 ```
+
+Para testar sem mexer na sua pasta de instâncias, aponte `SRV_LOCAL_ROOT` para outra (a variável vale mais que o `config.toml` e nunca é gravada).
 
 ## Desenvolvimento
 
