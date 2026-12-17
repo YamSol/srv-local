@@ -4,6 +4,9 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Corrigido
+- A procura de atualização falhava com HTTP 403 quando a API do GitHub limitava o IP (60 consultas por hora sem login). Agora o app lê o feed pelo endereço de download da última release, que não tem esse limite.
+
 ## [0.4.0] - 2026-12-17
 
 ### Adicionado
