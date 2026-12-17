@@ -19,7 +19,7 @@ use srv_local::scaffold::NewInstance;
     about = "Gerencia as instâncias do srv-local"
 )]
 struct Cli {
-    /// Pasta de instâncias (por padrão: SRV_LOCAL_ROOT, config.toml ou detectada).
+    /// Pasta de instâncias (por padrão: SRV_LOCAL_ROOT, config.toml ou %USERPROFILE%\srv-local).
     #[arg(long, global = true, value_name = "PASTA")]
     root: Option<PathBuf>,
 
@@ -111,7 +111,13 @@ enum Cmd {
         action: Option<DomainCmd>,
     },
     /// Mostra ou grava a pasta de instâncias no config.toml.
-    Root { path: Option<PathBuf> },
+    #[command(args_conflicts_with_subcommands = true)]
+    Root {
+        #[command(subcommand)]
+        action: Option<RootCmd>,
+        /// Pasta que já existe, gravada como pasta de instâncias.
+        path: Option<PathBuf>,
+    },
     /// Abre a pasta de uma instância (ou a raiz) no Explorer.
     Open { name: Option<String> },
     /// Liga, desliga ou mostra o app subindo com o Windows (só na bandeja).
@@ -148,6 +154,18 @@ enum DomainCmd {
     Clear,
 }
 
+#[derive(Subcommand)]
+enum RootCmd {
+    /// Copia a pasta de instâncias atual para outra e passa a usar a nova.
+    ///
+    /// Não para nada: os nomes de projeto do Compose e os volumes continuam
+    /// os mesmos, e a pasta antiga fica como estava.
+    Migrate {
+        /// Pasta nova; não pode existir ou tem de estar vazia.
+        destino: PathBuf,
+    },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Toggle {
     On,
@@ -182,7 +200,11 @@ fn print(line: &str) {
 
 fn run(cli: Cli) -> Result<()> {
     match &cli.command {
-        Cmd::Root { path } => return root(path.as_deref()),
+        Cmd::Root {
+            action: Some(RootCmd::Migrate { destino }),
+            ..
+        } => return root_migrate(cli.root.clone(), destino),
+        Cmd::Root { path, .. } => return root(path.as_deref()),
         Cmd::Autostart { action } => return autostart(*action),
         Cmd::SelfUpdate { check } => return self_update(*check),
         Cmd::Cloudflare(CloudflareCmd::Login) => return cloudflare_login(cli.root.clone()),
@@ -320,6 +342,52 @@ fn root(path: Option<&std::path::Path>) -> Result<()> {
             println!("{}  ({source})", root.display());
         }
     }
+    Ok(())
+}
+
+fn root_migrate(from: Option<PathBuf>, to: &std::path::Path) -> Result<()> {
+    use srv_local::root;
+    let mut cfg = Config::load()?;
+    let from = match from {
+        Some(from) => from,
+        None => config::resolve_root(&cfg)?.0,
+    };
+    let from = std::path::absolute(from)?;
+    let to = std::path::absolute(to)?;
+    let report = root::migrate(&from, &to)?;
+    cfg.root = Some(to.clone());
+    Manager::new(&to).save_config(&mut cfg)?;
+    print(&format!(
+        "pasta de instâncias migrada: {} → {} ({} arquivos)",
+        from.display(),
+        to.display(),
+        report.files
+    ));
+    println!("Gravado em {}", Config::path()?.display());
+    println!("Nenhum container foi parado; a pasta antiga ficou como estava.");
+    if !report.relative_mounts.is_empty() {
+        println!(
+            "\nEstas instâncias montam caminhos da pasta; os containers de pé seguem lendo a antiga\naté a próxima subida, que os recria apontando para a nova:"
+        );
+        for (name, mounts) in &report.relative_mounts {
+            println!("  {name}: {}  →  srvctl up {name}", mounts.join(", "));
+        }
+        if report.relative_mounts.iter().any(|(n, _)| n == "gateway") {
+            println!(
+                "Até lá, rotas novas não chegam ao nginx, que ainda lê gateway/sites da pasta antiga."
+            );
+        }
+    }
+    if std::env::var_os(config::ROOT_ENV).is_some_and(|v| !v.is_empty()) {
+        println!(
+            "\naviso: {} está definida e vale mais que o config.toml; tire-a ou aponte para {}",
+            config::ROOT_ENV,
+            to.display()
+        );
+    }
+    println!(
+        "\nO app da bandeja passa a usar a pasta nova sozinho. Confira com `srvctl ls` e só então apague a antiga."
+    );
     Ok(())
 }
 
