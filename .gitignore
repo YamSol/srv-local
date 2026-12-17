@@ -3,3 +3,7 @@
 
 # Build do Rust
 /target/
+
+# Pasta de instâncias antiga dentro do checkout: as instâncias são do
+# usuário (padrão %USERPROFILE%\srv-local), não do repositório.
+/instances/
