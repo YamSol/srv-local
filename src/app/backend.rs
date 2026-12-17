@@ -345,6 +345,9 @@ impl Backend {
 
     /// Pergunta o estado ao Docker agora.
     pub fn refresh(&self) {
+        // Relê a pasta de instâncias: `srvctl root` ou `srvctl root migrate`
+        // podem tê-la trocado com o app aberto.
+        self.load_root();
         let engine = docker::engine_ready();
         let manager = self.manager();
         let result = manager.as_ref().map(|m| m.statuses());
