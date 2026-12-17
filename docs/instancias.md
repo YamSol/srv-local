@@ -1,33 +1,43 @@
 # Instâncias
 
-Cada subpasta de `instances/` com um `compose.yaml` é uma instância. O nome da pasta é o nome da instância: minúsculas, dígitos e hífen. Pastas que começam com `.` ou `_` são ignoradas (`_removidas/` guarda as instâncias removidas).
+As instâncias ficam na pasta de instâncias do usuário, fora do repositório do app: por padrão `%USERPROFILE%\srv-local` (`srvctl root` mostra qual está em uso; veja [Pasta de instâncias](../README.md#pasta-de-instâncias)). O repositório só traz modelos em [`examples/`](../examples/).
+
+Cada subpasta da pasta de instâncias com um `compose.yaml` é uma instância. O nome da pasta é o nome da instância: minúsculas, dígitos e hífen. Pastas que começam com `.` ou `_` são ignoradas (`_removidas/` guarda as instâncias removidas).
 
 ```
-instances/
-├── gateway/
+%USERPROFILE%\srv-local\
+├── gateway/            # criado a partir de examples/gateway na primeira execução
 │   ├── compose.yaml
 │   ├── srv.toml
-│   ├── .env            # fora do git
+│   ├── .env            # TUNNEL_TOKEN, só sem API token
 │   └── sites/          # 00-default.conf à mão; o resto é gerado
-└── openlift-backend/
+└── blog/
     ├── compose.yaml
     ├── srv.toml
-    └── .env
+    └── .env            # segredos da instância
 ```
+
+A pasta é sua: versione com git se quiser, mas mantenha os `.env` fora dele.
+
+## Mudar a pasta de lugar
+
+`srvctl root migrate <destino>` copia a pasta inteira para o destino (vazio ou inexistente), grava o novo `root` no `config.toml` e não toca no Docker. O nome do projeto no Compose vem do `name:` do `compose.yaml` ou, sem ele, do nome da pasta da instância, e os dois se mantêm na cópia; os volumes nomeados são do Docker, não da pasta. Por isso os containers seguem de pé e a próxima subida reconhece os mesmos projetos.
+
+O que muda é o caminho dos *bind mounts* relativos (`./dados:/dados`): os containers de pé continuam montando a pasta antiga até serem recriados pela próxima subida (`srvctl up <instância>`). O comando lista as instâncias nessa situação. Dados guardados num bind mount relativo são copiados no estado em que estavam; se a instância escreve neles o tempo todo, pare-a antes de migrar.
 
 ## `srv.toml`
 
 Todos os campos são opcionais; sem o arquivo valem os padrões.
 
 ```toml
-description = "API do OpenLift + Postgres"   # uma linha, aparece no app e no srvctl ls
-enabled = true                               # padrão true: sobe no login e ganha rota
-order = 10                                   # padrão 100: menor sobe antes
+description = "API e Postgres"   # uma linha, aparece no app e no srvctl ls
+enabled = true                   # padrão true: sobe no login e ganha rota
+order = 10                       # padrão 100: menor sobe antes
 
-[route]                                      # sem esta seção, a instância não é publicada
-subdomain = "openlift"                       # openlift.<domínio do gateway>
-upstream = "openlift-api:8000"               # alias:porta na rede srv-local
-max_body = "10m"                             # padrão 10m (client_max_body_size)
+[route]                          # sem esta seção, a instância não é publicada
+subdomain = "api"                # api.<domínio>
+upstream = "minha-api:8000"      # alias:porta na rede srv-local
+max_body = "10m"                 # padrão 10m (client_max_body_size)
 ```
 
 O gateway é marcado assim:

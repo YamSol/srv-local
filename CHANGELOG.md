@@ -4,6 +4,21 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Adicionado
+- Pasta de instâncias padrão em `%USERPROFILE%\srv-local`: sem `SRV_LOCAL_ROOT` nem `root` no `config.toml`, o app e o `srvctl` criam a pasta com o gateway do modelo (embutido no executável) e gravam o `root`, sem nada para editar.
+- `srvctl root migrate <destino>` copia a pasta de instâncias (com `.env`, sites gerados e `_removidas/`) para outra e passa a usar a nova, sem parar nenhum container: os nomes de projeto do Compose e os volumes continuam os mesmos. O comando avisa as instâncias que montam caminhos relativos, que seguem lendo a pasta antiga até a próxima subida.
+- Instância de exemplo `whoami` em `examples/`.
+
+### Mudado
+- As instâncias saem do repositório: ele traz só modelos em `examples/` (o gateway e o `whoami`). **Quem usava o `instances/` do checkout como pasta de instâncias**: atualize o app e rode `srvctl root migrate $env:USERPROFILE\srv-local` antes de atualizar o checkout, senão o `git pull` apaga os arquivos versionados do gateway em uso.
+- O app da bandeja relê a pasta de instâncias a cada atualização de estado, e pega uma troca feita pelo `srvctl` sem reiniciar.
+- Os sites gerados dizem `a partir de <instância>/srv.toml`, sem o `instances/`; na primeira sincronização eles são regravados uma vez.
+- `tools/install.ps1` não grava mais o `instances/` do checkout como pasta de instâncias; `-Root` só vale se for passado.
+
+### Removido
+- A procura de uma pasta `instances/` subindo a partir do executável ou da pasta atual.
+- As instâncias pessoais do repositório (`openlift-backend` e o site gerado dela).
+
 ## [0.4.1] - 2026-12-17
 
 ### Corrigido

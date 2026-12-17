@@ -5,7 +5,8 @@ Um crate, uma biblioteca e dois executáveis.
 ```
 src/
 ├── lib.rs           núcleo compartilhado
-├── config.rs        pasta de instâncias, domínio e pasta de dados do app
+├── config.rs        config.toml: pasta de instâncias, domínio e pasta de dados do app
+├── root.rs          pasta de instâncias padrão, modelo do gateway embutido e migração
 ├── manifest.rs      srv.toml
 ├── instance.rs      descoberta das instâncias em ordem de boot
 ├── gateway.rs       sites do nginx gerados a partir das rotas
@@ -26,7 +27,9 @@ src/
 
 **Docker pelo CLI, não pela API.** O app chama `docker compose` como se fazia à mão. Assim `.env`, `pull_policy`, `depends_on`, healthchecks e o `name:` de cada compose valem sem reimplementar nada, e qualquer coisa que o app faça pode ser repetida no terminal. Os processos rodam com `CREATE_NO_WINDOW` para não piscar console.
 
-**Estado em arquivos, não em banco.** A verdade é o que está em `instances/`: `compose.yaml` e `srv.toml` versionados no git, `.env` fora dele. O app não guarda estado próprio além do `config.toml` (a pasta de instâncias, o domínio escolhido e os domínios antigos ainda por limpar) e do log. O domínio fica fora do repositório de propósito: é de quem usa, não do projeto.
+**Estado em arquivos, não em banco.** A verdade é o que está na pasta de instâncias: `compose.yaml`, `srv.toml` e `.env` de cada instância. O app não guarda estado próprio além do `config.toml` (a pasta de instâncias, o domínio escolhido e os domínios antigos ainda por limpar) e do log.
+
+**Instâncias do usuário, fora do repositório.** O repositório traz só modelos (`examples/`); as instâncias e o domínio são de quem usa, não do projeto. A pasta padrão é `%USERPROFILE%\srv-local`, criada na primeira execução com o gateway do modelo, que vai embutido no executável (`include_str!`) para o app instalado não depender de um checkout. Antes, a pasta de instâncias do dono era o `instances/` do próprio checkout, e uma mudança de formato na `main` quebrava o app instalado na versão anterior. `srvctl root migrate` só copia arquivos e grava o `root`: os projetos do Compose são identificados pelo nome, não pela pasta, e os volumes nomeados são do Docker, então os containers não param.
 
 **Sites gerados com marcador.** Os `.conf` gerados começam com `# gerado pelo srv-local`. O app só apaga ou sobrescreve arquivos com o marcador; os escritos à mão ficam intactos, e um arquivo à mão com o nome de um que seria gerado é erro, não sobrescrita.
 
