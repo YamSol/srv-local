@@ -4,6 +4,8 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+## [0.4.0] - 2026-12-17
+
 ### Adicionado
 - Domínio escolhido pelo usuário a partir das zonas da Cloudflare: ao conectar, o srv-local lista as zonas que o token enxerga; com uma só, ela vira o domínio; com várias, você escolhe na tela **Cloudflare** do painel ou com `srvctl domain set <zona>`; sem nenhuma, a conexão é recusada explicando a permissão que falta.
 - `srvctl cloudflare zones` lista as zonas do token (as que não estão ativas aparecem marcadas) e `srvctl domain [show|set <zona>|clear]` mostra, escolhe ou tira o domínio.
