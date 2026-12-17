@@ -18,7 +18,9 @@
 //!   conectado que enxerga essas zonas (`=status` marca a zona; `-` finge
 //!   um token sem nenhuma zona);
 //! - `SRV_LOCAL_SNAPSHOT_DOMAIN=exemplo.com` finge o domínio em uso (`-`:
-//!   nenhum domínio escolhido).
+//!   nenhum domínio escolhido);
+//! - `SRV_LOCAL_SNAPSHOT_CLOUDFLARE=off` finge que não há API token (a tela
+//!   de conexão).
 
 use std::cell::Cell;
 use std::path::Path;
@@ -56,11 +58,16 @@ pub fn snapshot(path: &Path) -> Result<()> {
     let backend = Backend::start();
     let zones = std::env::var("SRV_LOCAL_SNAPSHOT_ZONES").ok();
     let domain = std::env::var("SRV_LOCAL_SNAPSHOT_DOMAIN").ok();
-    if zones.is_some() || domain.is_some() {
+    let offline = std::env::var("SRV_LOCAL_SNAPSHOT_CLOUDFLARE").is_ok_and(|v| v == "off");
+    if zones.is_some() || domain.is_some() || offline {
         {
             let mut s = backend.state();
             s.fake = Some(Fake {
-                cloudflare: zones.as_ref().map(|_| true),
+                cloudflare: if offline {
+                    Some(false)
+                } else {
+                    zones.as_ref().map(|_| true)
+                },
                 domain: domain.map(|d| Some(d).filter(|d| !d.is_empty() && d != "-")),
             });
             if let Some(spec) = &zones {
