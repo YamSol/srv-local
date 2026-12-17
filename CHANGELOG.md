@@ -4,6 +4,9 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+### Corrigido
+- `tools/install.ps1` travava: o Setup do Velopack para quando recebe argumentos para o app. Agora ele roda o Setup só com `--silent` e abre o app na bandeja depois.
+
 ## [0.3.0] - 2026-12-16
 
 ### Adicionado

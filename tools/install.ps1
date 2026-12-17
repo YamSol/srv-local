@@ -6,7 +6,7 @@
 # Para a maioria das pessoas basta baixar e abrir o SrvLocal-win-Setup.exe da
 # release. Este script serve para instalar de um terminal e para migrar a
 # instalação antiga (0.2.x, extraída em %LOCALAPPDATA%\Programs\srv-local):
-# fecha o app, roda o Setup em silêncio, grava a pasta de instâncias se ainda
+# fecha o app, roda o Setup em silêncio, abre o app na bandeja, grava a pasta de instâncias se ainda
 # não houver uma gravada e apaga a pasta antiga. O Setup instala em
 # %LOCALAPPDATA%\SrvLocal, cria os atalhos, liga o autostart e abre o app na
 # bandeja. Depois disso o próprio app se atualiza.
@@ -42,7 +42,12 @@ try {
     }
 
     Write-Host 'Instalando...'
-    $proc = Start-Process $setup -ArgumentList '--silent', '--', '--background' -Wait -PassThru
+    # Sem argumentos para o app depois de `--`: o Setup do Velopack 1.2.161 entra
+    # em pânico com eles e fica parado. Em silêncio ele também não abre o app,
+    # que é aberto abaixo. Espera só o Setup (Start-Process -Wait esperaria
+    # também os filhos).
+    $proc = Start-Process $setup -ArgumentList '--silent' -PassThru
+    $proc.WaitForExit()
     if ($proc.ExitCode -ne 0) { throw "o Setup saiu com código $($proc.ExitCode)" }
 
     # Pasta de instâncias: grava só se ainda não houver uma no config.toml.
@@ -57,6 +62,7 @@ try {
         Write-Host "Apagando a instalação antiga em $old"
         Remove-Item -Recurse -Force -LiteralPath $old
     }
+    Start-Process (Join-Path $installed 'srv-local.exe') -ArgumentList '--background'
     Write-Host "Instalado em $(Split-Path -Parent $installed); srv-local rodando na bandeja."
 }
 finally {
