@@ -2,6 +2,7 @@
 //!
 //! - [`autostart`]: subir com o Windows (registro);
 //! - [`config`]: onde ficam as instâncias e os arquivos do app;
+//! - [`root`]: a pasta de instâncias do usuário: padrão, modelo e migração;
 //! - [`manifest`]: o `srv.toml` de cada instância;
 //! - [`instance`]: descoberta das instâncias em disco;
 //! - [`gateway`]: sites do nginx gerados a partir das rotas;
@@ -22,6 +23,7 @@ pub mod instance;
 pub mod journal;
 pub mod manager;
 pub mod manifest;
+pub mod root;
 pub mod scaffold;
 pub mod secret;
 pub mod update;

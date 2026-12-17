@@ -1,0 +1,7 @@
+description = "Exemplo: responde com os dados do pedido"
+# Desligada: só sobe e ganha rota depois de `srvctl enable whoami`.
+enabled = false
+
+[route]
+subdomain = "whoami"          # whoami.<seu domínio>
+upstream = "whoami-app:80"    # alias:porta na rede srv-local

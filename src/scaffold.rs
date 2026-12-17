@@ -133,7 +133,7 @@ pub fn create(root: &Path, spec: &NewInstance) -> Result<Instance> {
     Instance::load(&dir)
 }
 
-/// Tira a instância de `instances/` sem apagar nada: move para
+/// Tira a instância da pasta de instâncias sem apagar nada: move para
 /// `_removidas/<nome>-<timestamp>`, que a descoberta ignora.
 pub fn archive(root: &Path, instance: &Instance) -> Result<PathBuf> {
     let stamp = std::time::SystemTime::now()
