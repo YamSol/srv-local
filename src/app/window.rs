@@ -486,7 +486,7 @@ impl Window {
             caption(ui, "PASTA");
             ui.add(
                 egui::TextEdit::singleline(&mut self.root_input)
-                    .hint_text(r"C:\Users\…\srv-local\instances")
+                    .hint_text(r"C:\Users\…\srv-local")
                     .desired_width(f32::INFINITY),
             );
             if flat_button(ui, "GRAVAR", Tone::Amber).clicked()
@@ -664,7 +664,7 @@ impl Window {
                     );
                     ui.label(
                         RichText::new(
-                            "Para os containers e move a pasta para instances/_removidas/. Nada é apagado do disco.",
+                            "Para os containers e move a pasta para _removidas/, na pasta de instâncias. Nada é apagado do disco.",
                         )
                         .color(TEXT_DIM),
                     );

@@ -1,4 +1,4 @@
-//! Instâncias: pastas em `instances/` com `compose.yaml` e `srv.toml`.
+//! Instâncias: subpastas da pasta de instâncias com `compose.yaml` e `srv.toml`.
 
 use std::path::{Path, PathBuf};
 

@@ -1,0 +1,26 @@
+# whoami — instância de exemplo: um servidor HTTP que responde com os dados
+# do pedido. Serve para testar o gateway de ponta a ponta.
+#
+# Para usar, copie esta pasta para a sua pasta de instâncias (veja
+# `srvctl root`) e ligue com `srvctl enable whoami`. A entrada pela internet
+# (cloudflared + nginx) fica na instância ../gateway, que cria a rede srv-local.
+
+name: whoami
+
+services:
+  app:
+    image: traefik/whoami:latest
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    # Porta do serviço dentro do container: 80.
+    expose: ["80"]
+    networks:
+      default:
+      srv-local:
+        aliases: [whoami-app]
+
+networks:
+  srv-local:
+    external: true

@@ -26,7 +26,7 @@ pub fn render_site(instance_name: &str, route: &Route, domain: &str) -> String {
     let host = format!("{}.{domain}", route.subdomain);
     let max_body = route.max_body.as_deref().unwrap_or("10m");
     format!(
-        "{MARKER} a partir de instances/{instance_name}/srv.toml — não edite à mão.
+        "{MARKER} a partir de {instance_name}/srv.toml — não edite à mão.
 # {host} → {upstream}
 server {{
     listen 80;

@@ -1,6 +1,8 @@
 # gateway
 
-Entrada compartilhada das instâncias: o túnel `srv` da Cloudflare chega ao nginx, que encaminha pelo subdomínio. Túnel, rotas e DNS são criados pelo srv-local pela API ([Cloudflare sem painel](../../README.md#cloudflare-sem-painel)).
+Criado pelo srv-local a partir do modelo em [`examples/gateway`](https://github.com/YamSol/srv-local/tree/main/examples/gateway). Esta pasta é sua: o app não volta a mexer nela, só nos sites gerados.
+
+Entrada compartilhada das instâncias: o túnel `srv` da Cloudflare chega ao nginx, que encaminha pelo subdomínio. Túnel, rotas e DNS são criados pelo srv-local pela API ([Cloudflare sem painel](https://github.com/YamSol/srv-local#cloudflare-sem-painel)).
 
 ```
 Internet → Cloudflare → cloudflared → nginx:80 → <alias>:<porta> na rede srv-local
@@ -8,7 +10,7 @@ Internet → Cloudflare → cloudflared → nginx:80 → <alias>:<porta> na rede
 
 O gateway sobe antes de qualquer instância (`kind = "gateway"` no [`srv.toml`](srv.toml)) e cria a rede `srv-local`.
 
-O domínio dos subdomínios (nos exemplos, `exemplo.com`) não fica aqui: é escolhido entre as zonas da sua conta Cloudflare e guardado no `config.toml` do usuário ([Domínio](../../README.md#domínio)). Sem domínio escolhido, o gateway sobe só o nginx: o túnel fica parado e nenhum site é gerado.
+O domínio dos subdomínios (nos exemplos, `exemplo.com`) não fica aqui: é escolhido entre as zonas da sua conta Cloudflare e guardado no `config.toml` do usuário ([Domínio](https://github.com/YamSol/srv-local#domínio)). Sem domínio escolhido, o gateway sobe só o nginx: o túnel fica parado e nenhum site é gerado.
 
 ## Sites
 

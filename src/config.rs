@@ -3,8 +3,11 @@
 //! A pasta de instâncias é escolhida nesta ordem:
 //! 1. variável de ambiente `SRV_LOCAL_ROOT`;
 //! 2. `root` em `%APPDATA%\srv-local\config.toml`;
-//! 3. uma pasta `instances/` subindo a partir do executável ou da pasta atual
-//!    (cobre o `cargo run` dentro do repositório).
+//! 3. a pasta padrão `%USERPROFILE%\srv-local` ([`crate::root`]): criada com o
+//!    gateway do modelo se não existir, e gravada no `config.toml`.
+//!
+//! A pasta de instâncias nunca é o repositório do app: lá só há o modelo, em
+//! `examples/`.
 //!
 //! O domínio-base dos subdomínios também fica no `config.toml` (`domain`), e
 //! não no repositório: cada usuário escolhe o seu entre as zonas que o API
@@ -139,28 +142,49 @@ pub fn data_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// Resolve a pasta de instâncias, explicando de onde veio.
+/// Resolve a pasta de instâncias, explicando de onde veio. Sem variável nem
+/// `root` no `config.toml`, usa a pasta padrão, criando-a com o gateway do
+/// modelo, e grava o `root` no `config.toml`.
 pub fn resolve_root(config: &Config) -> Result<(PathBuf, RootSource)> {
-    if let Some(env) = std::env::var_os(ROOT_ENV).filter(|v| !v.is_empty()) {
-        return checked(PathBuf::from(env), RootSource::Env);
+    let env = std::env::var_os(ROOT_ENV).filter(|v| !v.is_empty());
+    let (root, source) =
+        resolve_root_with(config, env.map(PathBuf::from), crate::root::default_path)?;
+    if matches!(source, RootSource::Default | RootSource::Created) {
+        let mut cfg = config.clone();
+        cfg.root = Some(root.clone());
+        cfg.save()?;
+    }
+    Ok((root, source))
+}
+
+fn resolve_root_with(
+    config: &Config,
+    env: Option<PathBuf>,
+    default: impl FnOnce() -> Result<PathBuf>,
+) -> Result<(PathBuf, RootSource)> {
+    if let Some(env) = env {
+        return checked(env, RootSource::Env);
     }
     if let Some(root) = &config.root {
         return checked(root.clone(), RootSource::Config);
     }
-    let starts = [std::env::current_exe().ok(), std::env::current_dir().ok()];
-    for start in starts.into_iter().flatten() {
-        if let Some(found) = find_upwards(&start) {
-            return Ok((found, RootSource::Detected));
-        }
-    }
-    bail!("não sei onde ficam as instâncias: rode `srvctl root <pasta>` ou defina {ROOT_ENV}")
+    let root = default()?;
+    let source = if crate::root::bootstrap(&root)? {
+        RootSource::Created
+    } else {
+        RootSource::Default
+    };
+    checked(root, source)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootSource {
     Env,
     Config,
-    Detected,
+    /// A pasta padrão, que já existia.
+    Default,
+    /// A pasta padrão, criada agora a partir do modelo.
+    Created,
 }
 
 impl std::fmt::Display for RootSource {
@@ -168,7 +192,8 @@ impl std::fmt::Display for RootSource {
         f.write_str(match self {
             Self::Env => ROOT_ENV,
             Self::Config => "config.toml",
-            Self::Detected => "detectada",
+            Self::Default => "padrão",
+            Self::Created => "padrão, criada agora a partir do modelo",
         })
     }
 }
@@ -181,13 +206,6 @@ fn checked(path: PathBuf, source: RootSource) -> Result<(PathBuf, RootSource)> {
         );
     }
     Ok((path, source))
-}
-
-fn find_upwards(start: &Path) -> Option<PathBuf> {
-    start
-        .ancestors()
-        .map(|dir| dir.join("instances"))
-        .find(|candidate| candidate.is_dir())
 }
 
 #[cfg(test)]
@@ -278,11 +296,43 @@ mod tests {
     }
 
     #[test]
-    fn acha_instances_subindo() {
+    fn sem_root_cria_a_pasta_padrao_com_o_gateway() {
         let dir = tempfile::tempdir().unwrap();
-        let deep = dir.path().join("target/release");
-        std::fs::create_dir_all(&deep).unwrap();
-        std::fs::create_dir(dir.path().join("instances")).unwrap();
-        assert_eq!(find_upwards(&deep), Some(dir.path().join("instances")));
+        let default = dir.path().join("srv-local");
+        let pick = || Ok(default.clone());
+        let (root, source) = resolve_root_with(&Config::default(), None, pick).unwrap();
+        assert_eq!(
+            (root.as_path(), source),
+            (default.as_path(), RootSource::Created)
+        );
+        assert!(default.join("gateway/compose.yaml").is_file());
+        // Na segunda vez ela já existe e fica como está.
+        std::fs::write(default.join("gateway/.env"), "x").unwrap();
+        let (_, source) = resolve_root_with(&Config::default(), None, pick).unwrap();
+        assert_eq!(source, RootSource::Default);
+        assert!(default.join("gateway/.env").is_file());
+    }
+
+    #[test]
+    fn root_explicito_vale_mais_e_nao_cria_nada() {
+        let dir = tempfile::tempdir().unwrap();
+        let never = || -> Result<PathBuf> { panic!("não deveria usar o padrão") };
+        let cfg = Config {
+            root: Some(dir.path().to_path_buf()),
+            ..Config::default()
+        };
+        let (_, source) = resolve_root_with(&cfg, None, never).unwrap();
+        assert_eq!(source, RootSource::Config);
+        let env = dir.path().join("env");
+        std::fs::create_dir(&env).unwrap();
+        let (root, source) = resolve_root_with(&cfg, Some(env.clone()), never).unwrap();
+        assert_eq!((root, source), (env, RootSource::Env));
+        // Um root gravado que sumiu é erro, não pasta nova.
+        let gone = Config {
+            root: Some(dir.path().join("sumiu")),
+            ..Config::default()
+        };
+        assert!(resolve_root_with(&gone, None, never).is_err());
+        assert!(!dir.path().join("sumiu").exists());
     }
 }

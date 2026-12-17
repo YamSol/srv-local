@@ -13,7 +13,9 @@
 
 param(
     [string]$Version = '',
-    [string]$Root = (Join-Path (Split-Path -Parent $PSScriptRoot) 'instances')
+    # Pasta de instâncias que já existe. Sem ela, o srvctl usa (e cria, com o
+    # gateway do modelo) %USERPROFILE%\srv-local.
+    [string]$Root = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,7 +56,7 @@ try {
     $srvctl = Join-Path $installed 'srvctl.exe'
     Push-Location $env:TEMP
     try { $current = & $srvctl root 2>$null } finally { Pop-Location }
-    if (-not ($current -match '\(config\.toml\)') -and (Test-Path $Root)) {
+    if ($Root -and -not ($current -match '\(config\.toml\)') -and (Test-Path $Root)) {
         & $srvctl root $Root
     }
 
