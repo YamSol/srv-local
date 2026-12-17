@@ -38,7 +38,7 @@ srvctl root migrate $env:USERPROFILE\srv-local # copia a pasta atual para outra 
 Até a 0.4, a pasta de instâncias costumava ser o `instances/` do próprio checkout do repositório. Ele saiu do repositório: migre **antes** de atualizar o checkout, senão o `git pull` apaga os arquivos versionados do gateway que estão em uso.
 
 ```powershell
-srvctl self-update                             # root migrate chega depois da 0.4.1
+srvctl self-update                             # root migrate chegou na 0.5.0
 srvctl root migrate $env:USERPROFILE\srv-local
 srvctl ls                                      # confira; o app da bandeja passa a usar a pasta nova sozinho
 ```

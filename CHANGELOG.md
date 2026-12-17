@@ -4,6 +4,8 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 
 ## [Não lançado]
 
+## [0.5.0] - 2026-12-17
+
 ### Adicionado
 - Pasta de instâncias padrão em `%USERPROFILE%\srv-local`: sem `SRV_LOCAL_ROOT` nem `root` no `config.toml`, o app e o `srvctl` criam a pasta com o gateway do modelo (embutido no executável) e gravam o `root`, sem nada para editar.
 - `srvctl root migrate <destino>` copia a pasta de instâncias (com `.env`, sites gerados e `_removidas/`) para outra e passa a usar a nova, sem parar nenhum container: os nomes de projeto do Compose e os volumes continuam os mesmos. O comando avisa as instâncias que montam caminhos relativos, que seguem lendo a pasta antiga até a próxima subida.
