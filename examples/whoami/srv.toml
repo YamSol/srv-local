@@ -5,3 +5,9 @@ enabled = false
 [route]
 subdomain = "whoami"          # whoami.<seu domínio>
 upstream = "whoami-app:80"    # alias:porta na rede srv-local
+
+# Exemplo de hooks: rodam no PowerShell antes/depois das ações.
+# Podem ser uma linha de comando (string) ou uma tabela com cwd e timeout_secs.
+[hooks]
+before_up = ["Write-Output 'hook before_up: whoami subindo'"]
+after_up = [{ run = "Write-Output 'hook after_up: whoami no ar'", cwd = ".", timeout_secs = 10 }]
