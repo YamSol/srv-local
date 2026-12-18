@@ -2,7 +2,7 @@
 
 Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões em [SemVer](https://semver.org/lang/pt-BR/).
 
-## [Não lançado]
+## [0.6.0] - 2026-12-18
 
 ### Mudado
 - Novo visual "Bancada": papel osso, tinta quente, acento de óxido e cores de estado semânticas (verde/ocre/vermelho); Barlow Semi Condensed nos títulos, Barlow no texto e IBM Plex Mono só nos dados; lista de instâncias sem os U01 da metáfora de rack, status em etiqueta, ação principal única, remover separado, console recolhido que abre sozinho quando um trabalho começa ou falha, e novo ícone de bandeja.

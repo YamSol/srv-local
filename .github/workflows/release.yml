@@ -53,6 +53,7 @@ jobs:
           $pack = New-Item -ItemType Directory dist/pack
           Copy-Item target/release/srv-local.exe, target/release/srvctl.exe, README.md, CHANGELOG.md $pack
           Copy-Item assets/fonts/OFL.txt "$pack/OFL-IBM-Plex-Mono.txt"
+          Copy-Item assets/fonts/OFL-Barlow.txt, assets/fonts/OFL-BarlowSemiCondensed.txt $pack
           dotnet tool install -g vpk --version 1.2.161
           # A release anterior, para gerar o delta. Na primeira do Velopack não há.
           vpk download github --repoUrl $repo --token $env:GH_TOKEN -o dist/releases
@@ -73,6 +74,7 @@ jobs:
           $dir = New-Item -ItemType Directory "dist/$name"
           Copy-Item target/release/srv-local.exe, target/release/srvctl.exe, README.md, CHANGELOG.md $dir
           Copy-Item assets/fonts/OFL.txt "$dir/OFL-IBM-Plex-Mono.txt"
+          Copy-Item assets/fonts/OFL-Barlow.txt, assets/fonts/OFL-BarlowSemiCondensed.txt $dir
           Compress-Archive -Path "$dir/*" -DestinationPath "dist/$name.zip"
           (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" |
             Set-Content -NoNewline "dist/$name.zip.sha256"
