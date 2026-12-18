@@ -179,6 +179,7 @@ mod tests {
             subdomain: sub.into(),
             upstream: format!("{sub}-web:80"),
             max_body: None,
+            access: None,
         }
     }
 

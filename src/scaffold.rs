@@ -60,6 +60,7 @@ impl NewInstance {
                     subdomain: sub.clone(),
                     upstream: format!("{}:{port}", self.alias()),
                     max_body: None,
+                    access: None,
                 }),
             ..Manifest::default()
         }

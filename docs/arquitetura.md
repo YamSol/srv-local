@@ -10,7 +10,8 @@ src/
 ├── manifest.rs      srv.toml
 ├── instance.rs      descoberta das instâncias em ordem de boot
 ├── gateway.rs       sites do nginx gerados a partir das rotas
-├── cloudflare.rs    túnel, rotas e DNS pela API da Cloudflare
+├── hooks.rs         comandos do [hooks] antes/depois das ações (PowerShell, timeout)
+├── cloudflare.rs    túnel, rotas, DNS e Access pela API da Cloudflare
 ├── secret.rs        tokens no Gerenciador de Credenciais do Windows
 ├── update.rs        instalação e atualização do próprio app (Velopack)
 ├── docker.rs        docker / docker compose pelo CLI, sem console
@@ -44,5 +45,9 @@ src/
 **Visual próprio.** IBM Plex Mono embutida, paleta âmbar sobre quase preto, linhas de 1 px, nada arredondado. O ícone é desenhado em código e muda o LED conforme o estado.
 
 **Cloudflare pela API, segredos fora de arquivo.** O API token e o token do túnel ficam no Gerenciador de Credenciais do Windows, não no repositório nem no `.env`. A sincronização é idempotente: compara as rotas do túnel e o DNS com as instâncias publicadas e só muda a diferença. Ela roda junto com a geração dos sites; uma falha da API vira aviso para não segurar o boot, e o gateway sobe com o último token do túnel guardado. O domínio sai das zonas que o token enxerga (`cloudflare::choose_zone`), e a troca de domínio é planejada por funções puras e testadas, como o resto do DNS: `plan_dns` acerta a zona atual e `plan_cleanup` apaga, na zona antiga, só os registros com o comentário do srv-local.
+
+**Hooks no núcleo, não no app.** `[hooks]` roda dentro do `Manager`, então o painel, a bandeja e o `srvctl` disparam os mesmos comandos com as mesmas regras (falha de `before_*` cancela, falha de `after_*` avisa, timeout mata o processo). A saída usa o mesmo `Sink` do Docker e cai no console e no log sem caminho paralelo.
+
+**Access pela API, validado no túnel.** Cada `[route.access]` vira uma aplicação de Access com política inline (`srv-local · <hostname>`) e uma regra de ingress com `originRequest.access` (`teamName` + `audTag`), então o `cloudflared` recusa quem não tem JWT válido antes de chegar no nginx. A comparação do ingress inclui o bloco de Access, e as aplicações com o prefixo do srv-local que somem das rotas são apagadas. Token sem permissão de Access não quebra quem não usa o bloco: a API de Access só é obrigatória quando há rota protegida.
 
 **Instalador e atualização pelo Velopack.** A release traz um `Setup.exe` do [Velopack](https://velopack.io): instala por usuário em `%LOCALAPPDATA%\SrvLocal\current`, sem admin, com atalhos e desinstalador. O `srv-local.exe` chama `VelopackApp::build().run()` antes de tudo, e é ali que rodam os ganchos de instalação (ligar o autostart) e desinstalação (desligar). O app lê o feed `releases.win.json` das releases públicas do GitHub, baixa o pacote (delta quando a release anterior também é do Velopack) e reinicia pelo `Update.exe`. Os containers não dependem do processo do app, então atualizar não derruba nada. Fora de uma instalação do Setup (`cargo run`, zip solto), a atualização só responde "não instalado".

@@ -12,7 +12,9 @@ use crate::cloudflare::{self, Zone, ZoneChoice};
 use crate::config::{Config, DomainSource};
 use crate::docker::{self, Compose, Container, Sink};
 use crate::gateway;
+use crate::hooks;
 use crate::instance::{self, Instance, Inventory, Problems};
+use crate::manifest::HookEvent;
 use crate::scaffold::{self, NewInstance};
 
 /// Quanto esperar o Docker Desktop subir no boot.
@@ -251,10 +253,17 @@ impl Manager {
         let mut failed = Vec::new();
         for instance in inventory.instances.iter().filter(|i| i.manifest.enabled) {
             sink(&format!("» subindo {}", instance.name));
+            if let Err(err) = hooks::run_event(instance, HookEvent::BeforeBoot, sink) {
+                sink(&format!("erro em {}: {err:#}", instance.name));
+                failed.push(instance.name.clone());
+                continue;
+            }
             if let Err(err) = Self::compose_up(instance, domain.as_deref(), sink) {
                 sink(&format!("erro em {}: {err:#}", instance.name));
                 failed.push(instance.name.clone());
+                continue;
             }
+            after_hook(instance, HookEvent::AfterBoot, sink);
         }
         if failed.is_empty() {
             sink("Tudo no ar.");
@@ -267,6 +276,7 @@ impl Manager {
     pub fn up(&self, name: &str, sink: Sink) -> Result<()> {
         let inventory = self.inventory()?;
         let instance = inventory.require(name)?;
+        hooks::run_event(instance, HookEvent::BeforeUp, sink)?;
         docker::ensure_engine(ENGINE_TIMEOUT, sink)?;
         let domain = self.domain_name()?;
         if !instance.is_gateway()
@@ -292,28 +302,42 @@ impl Manager {
             self.sync_cloudflare(&inventory, false, sink)?;
         }
         sink(&format!("» subindo {name}"));
-        Self::compose_up(instance, domain.as_deref(), sink)
+        Self::compose_up(instance, domain.as_deref(), sink)?;
+        after_hook(instance, HookEvent::AfterUp, sink);
+        Ok(())
     }
 
     pub fn down(&self, name: &str, sink: Sink) -> Result<()> {
         let inventory = self.inventory()?;
+        let instance = inventory.require(name)?;
+        hooks::run_event(instance, HookEvent::BeforeDown, sink)?;
         sink(&format!("» parando {name}"));
-        Self::compose(inventory.require(name)?).down(sink)
+        Self::compose(instance).down(sink)?;
+        after_hook(instance, HookEvent::AfterDown, sink);
+        Ok(())
     }
 
     pub fn restart(&self, name: &str, sink: Sink) -> Result<()> {
         let inventory = self.inventory()?;
+        let instance = inventory.require(name)?;
+        hooks::run_event(instance, HookEvent::BeforeRestart, sink)?;
         sink(&format!("» reiniciando {name}"));
-        Self::compose(inventory.require(name)?).restart(sink)
+        Self::compose(instance).restart(sink)?;
+        after_hook(instance, HookEvent::AfterRestart, sink);
+        Ok(())
     }
 
     /// Baixa as imagens novas e recria o que mudou.
     pub fn update(&self, name: &str, sink: Sink) -> Result<()> {
         let inventory = self.inventory()?;
-        let compose = Self::compose(inventory.require(name)?);
+        let instance = inventory.require(name)?;
+        hooks::run_event(instance, HookEvent::BeforeUpdate, sink)?;
+        let compose = Self::compose(instance);
         sink(&format!("» atualizando {name}"));
         compose.pull(sink)?;
-        compose.up(sink)
+        compose.up(sink)?;
+        after_hook(instance, HookEvent::AfterUpdate, sink);
+        Ok(())
     }
 
     pub fn logs(&self, name: &str, tail: usize) -> Result<String> {
@@ -328,6 +352,17 @@ impl Manager {
         if instance.is_gateway() && !enabled {
             anyhow::bail!("o gateway não pode ser desligado: as outras instâncias dependem dele");
         }
+        let before = if enabled {
+            HookEvent::BeforeEnable
+        } else {
+            HookEvent::BeforeDisable
+        };
+        let after = if enabled {
+            HookEvent::AfterEnable
+        } else {
+            HookEvent::AfterDisable
+        };
+        hooks::run_event(&instance, before, sink)?;
         instance.manifest.enabled = enabled;
         instance.save_manifest()?;
         sink(&format!(
@@ -337,11 +372,13 @@ impl Manager {
         let inventory = self.inventory()?;
         if enabled {
             self.up(name, sink)?;
-            self.sync_sites(&inventory, true, sink)
+            self.sync_sites(&inventory, true, sink)?;
         } else {
             self.sync_sites(&inventory, true, sink)?;
-            self.down(name, sink)
+            self.down(name, sink)?;
         }
+        after_hook(&instance, after, sink);
+        Ok(())
     }
 
     /// Túnel, rotas e DNS na Cloudflare pela API (veja [`cloudflare::sync`]).
@@ -379,10 +416,10 @@ impl Manager {
             );
             return Ok(None);
         };
-        let hostnames = gateway::hostnames(inventory, &domain);
+        let routes = published_routes(inventory, &domain);
         let before = cloudflare::cached_tunnel_token().ok().flatten();
         let stale = cfg.stale_domains.clone();
-        let result = cloudflare::sync(&api_token, &settings, &domain, &stale, &hostnames, sink);
+        let result = cloudflare::sync(&api_token, &settings, &domain, &stale, &routes, sink);
         let report = match result {
             Ok(report) => report,
             Err(err) if !strict => {
@@ -475,6 +512,29 @@ impl Manager {
         sink(&format!("pasta movida para {}", target.display()));
         self.sync_sites(&self.inventory()?, true, sink)?;
         Ok(target)
+    }
+}
+
+/// As instâncias publicadas no domínio, com o Access de cada uma.
+fn published_routes(inventory: &Inventory, domain: &str) -> Vec<cloudflare::PublishedRoute> {
+    let mut routes: Vec<_> = gateway::published(inventory)
+        .filter_map(|i| {
+            let route = i.manifest.route.as_ref()?;
+            Some(cloudflare::PublishedRoute {
+                hostname: format!("{}.{domain}", route.subdomain),
+                access: route.access.clone(),
+            })
+        })
+        .collect();
+    routes.sort_by(|a, b| a.hostname.cmp(&b.hostname));
+    routes.dedup_by(|a, b| a.hostname == b.hostname);
+    routes
+}
+
+/// Hook `after_*`: a ação já deu certo, então falha aqui só vira aviso.
+fn after_hook(instance: &Instance, event: HookEvent, sink: Sink) {
+    if let Err(err) = hooks::run_event(instance, event, sink) {
+        sink(&format!("aviso: {}: {err:#}", instance.name));
     }
 }
 

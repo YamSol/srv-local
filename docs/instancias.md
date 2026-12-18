@@ -38,7 +38,32 @@ order = 10                       # padrão 100: menor sobe antes
 subdomain = "api"                # api.<domínio>
 upstream = "minha-api:8000"      # alias:porta na rede srv-local
 max_body = "10m"                 # padrão 10m (client_max_body_size)
+
+[route.access]                   # opcional: Cloudflare Access (login) neste hostname
+emails = ["eu@exemplo.com"]      # e/ou domains = ["exemplo.com"], groups = ["Equipe"]
+session = "24h"                  # padrão 24h
+
+[hooks]                          # opcional: comandos antes/depois das ações
+before_up = ["git pull --ff-only"]
+after_up = [{ run = "build.ps1", cwd = "scripts", timeout_secs = 300 }]
+before_boot = ["echo ligando"]
 ```
+
+### `[route.access]`
+
+Protege só aquele subdomínio com o **Cloudflare Access** (a pessoa faz login antes de chegar no app). A política aceita `emails` completos, `domains` (qualquer e-mail daquele domínio) e `groups` (nomes de grupos de Access já cadastrados na conta), unidos com OU. O `srv.toml` precisa de pelo menos um deles; `session` é a duração da sessão no formato da Cloudflare (`24h`, `2h45m`).
+
+Na sincronização, o srv-local cria ou atualiza uma aplicação chamada `srv-local · <hostname>` com a política inline, e liga a validação do JWT na regra do túnel (`originRequest.access` com `teamName` e `audTag`). Ele só mexe em aplicações com esse prefixo; se houver outra aplicação de Access no mesmo hostname, a sincronização falha sem tocá-la. Quando o bloco some (ou a instância é desligada/removida), a aplicação do srv-local é apagada. Exige **Conta → Access: Apps and Policies → Editar** no API token.
+
+### `[hooks]`
+
+Listas de comandos por evento: `before_up`, `after_up`, `before_down`, `after_down`, `before_restart`, `after_restart`, `before_update`, `after_update`, `before_enable`, `after_enable`, `before_disable`, `after_disable`, `before_boot` e `after_boot`. Cada item é uma string (linha de comando) ou uma tabela `{ run = "…", cwd = "…", timeout_secs = 120 }`.
+
+- Rodam no PowerShell (`sh` fora do Windows), sem janela de console, com a pasta da instância como diretório atual; `cwd` relativo é resolvido a partir dela.
+- A saída aparece no console do painel, no terminal do `srvctl` e no `srv-local.log`.
+- Falha num `before_*` cancela a ação e os hooks seguintes do mesmo evento; falha num `after_*` só vira aviso.
+- Timeout padrão: 120 s por comando; ao estourar, o processo é encerrado e o hook falha.
+- `boot` roda `before_boot`/`after_boot` em volta da subida de cada instância ligada. `enable`/`disable` rodam seus próprios hooks e, por chamarem `up`/`down`, também os hooks de `up`/`down`.
 
 O gateway é marcado assim:
 

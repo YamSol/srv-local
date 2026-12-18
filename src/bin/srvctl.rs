@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use srv_local::config::{self, Config};
 use srv_local::journal;
 use srv_local::manager::{Health, Manager};
+use srv_local::manifest::HookEvent;
 use srv_local::scaffold::NewInstance;
 
 #[derive(Parser)]
@@ -53,6 +54,13 @@ enum Cmd {
     Update {
         #[arg(required = true)]
         names: Vec<String>,
+    },
+    /// Lista os hooks de uma instância; com --run, testa um evento.
+    Hooks {
+        name: String,
+        /// Roda os hooks deste evento agora (before_up, after_up, before_boot…).
+        #[arg(long)]
+        run: Option<String>,
     },
     /// Mostra os logs de uma instância.
     Logs {
@@ -253,6 +261,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Down { names } => each(&names, &|n| m.down(n, &mut print)),
         Cmd::Restart { names } => each(&names, &|n| m.restart(n, &mut print)),
         Cmd::Update { names } => each(&names, &|n| m.update(n, &mut print)),
+        Cmd::Hooks { name, run } => hooks_cmd(&m, &name, run.as_deref()),
         Cmd::Logs { name, tail, follow } => logs(&m, &name, tail, follow),
         Cmd::Enable { name } => m.set_enabled(&name, true, &mut sink),
         Cmd::Disable { name } => m.set_enabled(&name, false, &mut sink),
@@ -586,6 +595,47 @@ fn list(m: &Manager) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn hooks_cmd(m: &Manager, name: &str, run: Option<&str>) -> Result<()> {
+    let inventory = m.inventory()?;
+    let instance = inventory.require(name)?;
+    if let Some(event) = run {
+        let event = HookEvent::parse(event).with_context(|| {
+            let names: Vec<_> = HookEvent::ALL.iter().map(|e| e.name()).collect();
+            format!(
+                "evento desconhecido {event:?}; use um de: {}",
+                names.join(", ")
+            )
+        })?;
+        srv_local::hooks::run_event(instance, event, &mut print)
+            .with_context(|| format!("hooks de {name} ({})", event.name()))
+    } else {
+        let entries: Vec<_> = instance.manifest.hooks.entries().collect();
+        if entries.is_empty() {
+            println!("{name}: nenhum hook configurado ([hooks] no srv.toml)");
+            return Ok(());
+        }
+        for (event, hook) in entries {
+            let mut extras = Vec::new();
+            if let Some(cwd) = hook.cwd() {
+                extras.push(format!("cwd = {cwd}"));
+            }
+            if let Some(timeout) = (hook.timeout().as_secs()
+                != srv_local::manifest::DEFAULT_HOOK_TIMEOUT_SECS)
+                .then(|| hook.timeout().as_secs())
+            {
+                extras.push(format!("timeout = {timeout}s"));
+            }
+            let suffix = if extras.is_empty() {
+                String::new()
+            } else {
+                format!("  ({})", extras.join(", "))
+            };
+            println!("{}: {}{suffix}", event.name(), hook.command());
+        }
+        Ok(())
+    }
 }
 
 fn logs(m: &Manager, name: &str, tail: usize, follow: bool) -> Result<()> {
