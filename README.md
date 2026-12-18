@@ -51,12 +51,12 @@ Instâncias que montam caminhos relativos à pasta (o gateway monta `./sites`) s
 
 `srv-local.exe` vive na bandeja do Windows. No login só o ícone aparece (sem janela) e o boot roda sozinho; clicar no ícone abre o painel, e fechar o painel volta para a bandeja. Abrir o app de novo com ele já rodando só traz a janela.
 
-![Painel com o rack de instâncias e a ficha da instância whoami](docs/img/painel.png)
+![Painel no visual Bancada, com a lista de instâncias e a ficha da instância whoami](docs/img/painel.png)
 
-- **Rack**: uma linha por instância, com LED (âmbar aceso no ar, piscando subindo, vermelho com problema, apagado parada), rota, containers rodando e se sobe no boot.
-- **Ficha**: rota (clicável), acesso do Cloudflare Access, pasta, hooks configurados, containers e as ações — subir/parar, reiniciar, atualizar (pull + up), ligar/desligar, logs, abrir o `.env` e remover.
+- **Instâncias**: uma linha por instância, com ponto de estado (verde no ar, ocre subindo, vermelho com problema, apagado parada), rota, containers rodando e se sobe no boot. O visual "Bancada" usa papel osso, tinta quente, acento de óxido, Barlow nos títulos e texto e IBM Plex Mono só nos dados.
+- **Ficha**: rota (clicável), acesso do Cloudflare Access, pasta, hooks configurados, containers e as ações — subir/parar, reiniciar, atualizar (pull + up), ligar/desligar, logs, abrir o `.env` e remover. Só a ação principal (subir ou ligar) vem cheia de acento; o remover fica separado, à direita.
 - **Nova instância**: nome, imagem, porta e subdomínio; o app cria a pasta, publica no gateway e sobe.
-- **Console**: tudo que o app fez, também gravado no log.
+- **Console**: tudo que o app fez, também gravado no log, recolhido na faixa inferior; abre sozinho quando um trabalho começa ou alguma linha falha.
 
 ![Formulário de nova instância](docs/img/nova-instancia.png)
 

@@ -1,8 +1,8 @@
 //! A janela de gerenciamento, aberta pelo ícone da bandeja.
 //!
-//! Esquerda: o rack, uma linha por instância com LED de estado. Direita: a
-//! instância selecionada (ações, containers, logs) ou o formulário de criação.
-//! Embaixo: o console com tudo que o app fez.
+//! Esquerda: a lista de instâncias com o estado. Direita: a instância
+//! selecionada (ações, containers, logs) ou o formulário de criação. Embaixo:
+//! o console, recolhido numa faixa de status até algo acontecer.
 
 use std::rc::Rc;
 
@@ -16,7 +16,10 @@ use srv_local::scaffold::NewInstance;
 use super::Shell;
 use super::backend::{Job, LineKind, Secret};
 use super::icon::{self, Led};
-use super::theme::{self, AMBER, AMBER_DIM, BG, LINE, PANEL, RAISED, RED, TEXT, TEXT_DIM};
+use super::theme::{
+    self, ACCENT, ACCENT_DARK, BG, DANGER, INK, INK_DIM, LINE, LINE_DARK, OK, PANEL, PAPER, RAISED,
+    WARN,
+};
 
 /// Abre a janela e só volta quando ela fecha. `true` se o usuário pediu para sair.
 pub fn run(shell: &Rc<Shell>) -> eframe::Result<()> {
@@ -79,6 +82,7 @@ pub fn open(shell: &Rc<Shell>, snapshot: Option<Snapshot>) -> eframe::Result<()>
                         enabled: true,
                     };
                 }
+                window.console_open = std::env::var_os("SRV_LOCAL_SNAPSHOT_CONSOLE").is_some();
                 window.snapshot = Some((snap, 0));
             }
             Ok(Box::new(window))
@@ -118,6 +122,10 @@ struct Window {
     cf_show: bool,
     /// Já pediu a lista de zonas nesta conexão.
     zones_requested: bool,
+    /// Console aberto (o padrão é recolhido na faixa de status).
+    console_open: bool,
+    /// Quantas linhas do console já foram vistas, para abrir sozinho.
+    seen_console: usize,
     /// Modo snapshot e quantos quadros já foram desenhados.
     snapshot: Option<(Snapshot, u32)>,
     snapshot_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -139,6 +147,8 @@ impl Window {
             cf_token: String::new(),
             cf_show: false,
             zones_requested: false,
+            console_open: false,
+            seen_console: 0,
             snapshot: None,
             snapshot_done: Default::default(),
         }
@@ -188,20 +198,45 @@ impl eframe::App for Window {
             self.view = View::Instance;
         }
 
+        // O console abre sozinho quando um trabalho começa ou alguma linha falha.
+        {
+            let s = self.shell.backend.state();
+            let len = s.console.len();
+            if len < self.seen_console {
+                self.seen_console = 0;
+            }
+            if len > self.seen_console || self.snapshot.is_some() {
+                let opens = s
+                    .console
+                    .iter()
+                    .skip(self.seen_console)
+                    .any(|line| matches!(line.kind, LineKind::Step | LineKind::Error));
+                self.seen_console = len;
+                if opens {
+                    self.console_open = true;
+                }
+            }
+        }
+
         egui::Panel::top("header")
-            .exact_size(46.0)
+            .exact_size(54.0)
             .frame(strip_frame())
             .show(ui, |ui| self.header(ui));
-        egui::Panel::bottom("console")
-            .resizable(true)
-            .default_size(170.0)
-            .min_size(70.0)
-            .frame(strip_frame())
-            .show(ui, |ui| self.console(ui));
+        if self.console_open {
+            egui::Panel::bottom("console-open")
+                .exact_size(230.0)
+                .frame(strip_frame())
+                .show(ui, |ui| self.console(ui));
+        } else {
+            egui::Panel::bottom("console-closed")
+                .exact_size(48.0)
+                .frame(strip_frame())
+                .show(ui, |ui| self.console(ui));
+        }
         egui::Panel::left("rack")
             .resizable(true)
-            .default_size(430.0)
-            .min_size(340.0)
+            .default_size(344.0)
+            .min_size(300.0)
             .frame(
                 egui::Frame::new()
                     .fill(BG)
@@ -212,13 +247,20 @@ impl eframe::App for Window {
             .frame(
                 egui::Frame::new()
                     .fill(BG)
-                    .inner_margin(egui::Margin::symmetric(22, 16)),
+                    .inner_margin(egui::Margin::symmetric(28, 20)),
             )
-            .show(ui, |ui| match self.view {
-                View::New => self.new_form(ui),
-                View::Logs => self.logs(ui),
-                View::Cloudflare => self.cloudflare(ui),
-                View::Instance => self.detail(ui),
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width().min(840.0));
+                        match self.view {
+                            View::New => self.new_form(ui),
+                            View::Logs => self.logs(ui),
+                            View::Cloudflare => self.cloudflare(ui),
+                            View::Instance => self.detail(ui),
+                        }
+                    });
             });
 
         if let Some((snap, frames)) = &mut self.snapshot {
@@ -254,7 +296,7 @@ fn strip_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(PANEL)
         .stroke(Stroke::new(1.0, LINE))
-        .inner_margin(egui::Margin::symmetric(16, 8))
+        .inner_margin(egui::Margin::symmetric(18, 8))
 }
 
 // ---------------------------------------------------------------- cabeçalho
@@ -267,23 +309,23 @@ impl Window {
         ui.horizontal_centered(|ui| {
             ui.label(
                 RichText::new("SRV-LOCAL")
-                    .font(theme::strong(17.0))
-                    .color(AMBER),
+                    .font(theme::title(22.0))
+                    .color(INK),
             );
             ui.label(
                 RichText::new(format!("v{}", srv_local::VERSION))
                     .font(theme::mono(11.0))
-                    .color(TEXT_DIM),
+                    .color(INK_DIM),
             );
-            // Versão nova: etiqueta âmbar cheia, como um aviso no painel do rack.
+            // Versão nova: etiqueta cheia de acento, como um selo de aviso.
             if let Some(version) = s.app_update.available() {
                 install_update = ui
                     .add(
                         egui::Label::new(
                             RichText::new(format!(" ▲ {version} · ATUALIZAR "))
                                 .font(theme::strong(11.0))
-                                .color(BG)
-                                .background_color(AMBER),
+                                .color(PAPER)
+                                .background_color(ACCENT),
                         )
                         .sense(Sense::click()),
                     )
@@ -293,16 +335,19 @@ impl Window {
             }
             divider(ui);
             match &s.domain {
-                Some(domain) => kv(ui, "DOMÍNIO", domain),
+                Some(domain) => {
+                    caption(ui, "DOMÍNIO");
+                    ui.label(RichText::new(domain).font(theme::mono(12.5)).color(INK));
+                }
                 None => {
                     // Sem domínio nada é publicado: o cabeçalho chama a atenção.
-                    led_dot(ui, RED, false, time);
+                    led_dot(ui, DANGER, false, time);
                     let clicked = ui
                         .add(
                             egui::Label::new(
                                 RichText::new("DOMÍNIO · ESCOLHER")
-                                    .font(theme::strong(11.5))
-                                    .color(AMBER),
+                                    .font(theme::strong(12.0))
+                                    .color(DANGER),
                             )
                             .sense(Sense::click()),
                         )
@@ -315,25 +360,29 @@ impl Window {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (led, label) = match s.engine {
-                    Some(true) => (AMBER, "DOCKER"),
-                    Some(false) => (RED, "DOCKER PARADO"),
-                    None => (TEXT_DIM, "DOCKER …"),
+                let (led, label, label_color) = match s.engine {
+                    Some(true) => (OK, "DOCKER", INK),
+                    Some(false) => (DANGER, "DOCKER PARADO", DANGER),
+                    None => (INK_DIM, "DOCKER …", INK_DIM),
                 };
-                ui.label(RichText::new(label).font(theme::strong(11.5)).color(TEXT));
+                ui.label(
+                    RichText::new(label)
+                        .font(theme::strong(12.0))
+                        .color(label_color),
+                );
                 led_dot(ui, led, false, time);
                 divider(ui);
-                let (cf_led, cf_label) = if s.cloudflare {
-                    (AMBER, "CLOUDFLARE")
+                let (cf_led, cf_label, cf_color) = if s.cloudflare {
+                    (OK, "CLOUDFLARE", INK)
                 } else {
-                    (TEXT_DIM, "CLOUDFLARE · CONECTAR")
+                    (INK_DIM, "CLOUDFLARE · CONECTAR", ACCENT)
                 };
                 let clicked = ui
                     .add(
                         egui::Label::new(
                             RichText::new(cf_label)
-                                .font(theme::strong(11.5))
-                                .color(TEXT),
+                                .font(theme::strong(12.0))
+                                .color(cf_color),
                         )
                         .sense(Sense::click()),
                     )
@@ -352,10 +401,10 @@ impl Window {
                     };
                     ui.label(
                         RichText::new(format!("{}{queued}", busy.to_uppercase()))
-                            .font(theme::strong(11.5))
-                            .color(AMBER),
+                            .font(theme::strong(12.0))
+                            .color(WARN),
                     );
-                    led_dot(ui, AMBER, true, time);
+                    led_dot(ui, WARN, true, time);
                 }
             });
         });
@@ -368,43 +417,86 @@ impl Window {
     // ---------------------------------------------------------------- console
 
     fn console(&mut self, ui: &mut Ui) {
+        let (len, latest) = {
+            let s = self.shell.backend.state();
+            (
+                s.console.len(),
+                s.console
+                    .back()
+                    .map(|line| (line.text.clone(), line_color(line.kind))),
+            )
+        };
+        if !self.console_open {
+            ui.horizontal_centered(|ui| {
+                caption(ui, "CONSOLE");
+                if let Some((text, color)) = &latest {
+                    let one_line = text.lines().next().unwrap_or(text);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(one_line)
+                                .font(theme::mono(12.0))
+                                .color(*color),
+                        )
+                        .truncate(),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("nada ainda")
+                            .font(theme::mono(12.0))
+                            .color(INK_DIM),
+                    );
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if flat_button(ui, "ABRIR", Tone::Secondary).clicked() {
+                        self.console_open = true;
+                    }
+                });
+            });
+            return;
+        }
         ui.horizontal(|ui| {
             caption(ui, "CONSOLE");
+            ui.label(
+                RichText::new(format!("{len:02} linhas"))
+                    .font(theme::mono(11.0))
+                    .color(INK_DIM),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if flat_button(ui, "ABRIR LOG", Tone::Plain).clicked()
+                if flat_button(ui, "FECHAR", Tone::Secondary).clicked() {
+                    self.console_open = false;
+                }
+                if flat_button(ui, "ABRIR LOG", Tone::Secondary).clicked()
                     && let Ok(path) = srv_local::journal::path()
                 {
                     let _ = open::that_detached(path);
                 }
             });
         });
-        rule(ui);
+        rule_dark(ui);
         let s = self.shell.backend.state();
         egui::ScrollArea::vertical()
             .stick_to_bottom(true)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if s.console.is_empty() {
-                    ui.label(RichText::new("— nada ainda —").color(TEXT_DIM));
+                    ui.label(
+                        RichText::new("— nada ainda —")
+                            .font(theme::mono(12.0))
+                            .color(INK_DIM),
+                    );
                 }
                 for line in &s.console {
                     ui.horizontal_top(|ui| {
                         ui.label(
                             RichText::new(line.at.format("%H:%M:%S").to_string())
                                 .font(theme::mono(11.5))
-                                .color(TEXT_DIM),
+                                .color(INK_DIM),
                         );
-                        let color = match line.kind {
-                            LineKind::Step => AMBER,
-                            LineKind::Ok => AMBER,
-                            LineKind::Error => RED,
-                            LineKind::Info => TEXT,
-                        };
                         ui.add(
                             egui::Label::new(
                                 RichText::new(&line.text)
-                                    .font(theme::mono(11.5))
-                                    .color(color),
+                                    .font(theme::mono(12.0))
+                                    .color(line_color(line.kind)),
                             )
                             .wrap(),
                         );
@@ -418,20 +510,20 @@ impl Window {
     fn rack(&mut self, ui: &mut Ui) {
         let s = self.shell.backend.state();
         let time = ui.input(|i| i.time);
-        ui.add_space(12.0);
+        ui.add_space(14.0);
         ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            caption(ui, &format!("RACK · {:02} INSTÂNCIAS", s.statuses.len()));
+            ui.add_space(18.0);
+            caption(ui, &format!("INSTÂNCIAS · {:02}", s.statuses.len()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(12.0);
-                if flat_button(ui, "+ NOVA", Tone::Amber).clicked() {
+                ui.add_space(16.0);
+                if flat_button(ui, "+ NOVA", Tone::Primary).clicked() {
                     self.view = View::New;
                     self.form_error = None;
                 }
             });
         });
-        ui.add_space(8.0);
-        rule(ui);
+        ui.add_space(10.0);
+        rule_dark(ui);
 
         if let Some(err) = &s.root_error {
             let err = err.clone();
@@ -444,25 +536,25 @@ impl Window {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for (i, st) in s.statuses.iter().enumerate() {
+                for st in &s.statuses {
                     let selected = self.selected.as_deref() == Some(st.instance.name.as_str())
                         && self.view != View::New;
                     let domain = s.domain.as_deref();
-                    if rack_row(ui, i + 1, st, selected, domain, time).clicked() {
+                    if rack_row(ui, st, selected, domain, time).clicked() {
                         clicked = Some(st.instance.name.clone());
                     }
                 }
                 for (path, problem) in &s.problems {
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.add_space(16.0);
+                        ui.add_space(18.0);
                         ui.label(
                             RichText::new(format!(
                                 "erro · {}: {problem}",
                                 path.file_name().unwrap_or_default().to_string_lossy()
                             ))
-                            .font(theme::mono(11.5))
-                            .color(RED),
+                            .font(theme::sans(12.5))
+                            .color(DANGER),
                         );
                     });
                 }
@@ -479,18 +571,22 @@ impl Window {
         ui.indent("root", |ui| {
             ui.label(
                 RichText::new("SEM PASTA DE INSTÂNCIAS")
-                    .font(theme::strong(13.0))
-                    .color(RED),
+                    .font(theme::title(22.0))
+                    .color(DANGER),
             );
-            ui.add(egui::Label::new(RichText::new(err).color(TEXT_DIM)).wrap());
-            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(RichText::new(err).font(theme::sans(13.5)).color(INK_DIM)).wrap(),
+            );
+            ui.add_space(10.0);
             caption(ui, "PASTA");
             ui.add(
                 egui::TextEdit::singleline(&mut self.root_input)
+                    .font(theme::mono(12.5))
                     .hint_text(r"C:\Users\…\srv-local")
                     .desired_width(f32::INFINITY),
             );
-            if flat_button(ui, "GRAVAR", Tone::Amber).clicked()
+            ui.add_space(6.0);
+            if flat_button(ui, "GRAVAR", Tone::Primary).clicked()
                 && !self.root_input.trim().is_empty()
             {
                 self.submit(Job::SetRoot(self.root_input.trim().into()));
@@ -501,61 +597,78 @@ impl Window {
     // ---------------------------------------------------------------- detalhe
 
     fn detail(&mut self, ui: &mut Ui) {
-        let status = {
+        let (status, domain, busy) = {
             let s = self.shell.backend.state();
-            self.selected
-                .as_ref()
-                .and_then(|n| s.statuses.iter().find(|st| &st.instance.name == n).cloned())
-                .or_else(|| s.statuses.first().cloned())
+            (
+                self.selected
+                    .as_ref()
+                    .and_then(|n| s.statuses.iter().find(|st| &st.instance.name == n).cloned())
+                    .or_else(|| s.statuses.first().cloned()),
+                s.domain.clone(),
+                s.busy.is_some(),
+            )
         };
         let Some(st) = status else {
-            ui.label(RichText::new("Nenhuma instância.").color(TEXT_DIM));
+            ui.label(
+                RichText::new("Nenhuma instância.")
+                    .font(theme::sans(14.0))
+                    .color(INK_DIM),
+            );
             return;
         };
         let name = st.instance.name.clone();
         let mf = &st.instance.manifest;
-        let busy = self.shell.backend.state().busy.is_some();
 
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(name.to_uppercase())
-                    .font(theme::strong(22.0))
-                    .color(TEXT),
-            );
+            ui.label(RichText::new(&name).font(theme::title(34.0)).color(INK));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (color, label) = health_style(st.health);
-                ui.label(RichText::new(label).font(theme::strong(12.0)).color(color));
+                status_badge(ui, st.health);
             });
         });
         if !mf.description.is_empty() {
-            ui.label(RichText::new(&mf.description).color(TEXT_DIM));
+            ui.label(
+                RichText::new(&mf.description)
+                    .font(theme::sans(15.0))
+                    .color(INK_DIM),
+            );
         }
-        ui.add_space(10.0);
-        rule(ui);
-        ui.add_space(8.0);
+        ui.add_space(14.0);
+        rule_dark(ui);
+        ui.add_space(12.0);
 
         // Ficha técnica.
-        let domain = self.shell.backend.state().domain.clone();
         egui::Grid::new("ficha")
             .num_columns(2)
-            .spacing([18.0, 6.0])
+            .spacing([24.0, 9.0])
             .show(ui, |ui| {
                 caption(ui, "TIPO");
-                ui.label(if st.instance.is_gateway() {
-                    "gateway"
-                } else {
-                    "app"
-                });
+                ui.label(
+                    RichText::new(if st.instance.is_gateway() {
+                        "gateway"
+                    } else {
+                        "app"
+                    })
+                    .font(theme::strong(14.0))
+                    .color(INK),
+                );
                 ui.end_row();
                 caption(ui, "BOOT");
                 ui.label(if mf.enabled {
-                    RichText::new("ligada — sobe no login").color(AMBER)
+                    RichText::new("ligada — sobe no login")
+                        .font(theme::strong(13.5))
+                        .color(OK)
                 } else {
-                    RichText::new("desligada").color(TEXT_DIM)
+                    RichText::new("desligada")
+                        .font(theme::sans(14.0))
+                        .color(INK_DIM)
                 });
                 ui.end_row();
                 caption(ui, "ORDEM");
-                ui.label(mf.order.to_string());
+                ui.label(
+                    RichText::new(mf.order.to_string())
+                        .font(theme::mono(12.5))
+                        .color(INK),
+                );
                 ui.end_row();
                 caption(ui, "ROTA");
                 match (&mf.route, &domain) {
@@ -565,41 +678,61 @@ impl Window {
                             // O eframe aqui não liga o recurso `links`, então
                             // `hyperlink_to` não abriria nada.
                             if ui
-                                .link(RichText::new(&url).color(AMBER))
+                                .link(RichText::new(&url).font(theme::mono(12.5)).color(ACCENT))
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
                             {
                                 let _ = open::that_detached(&url);
                             }
                             ui.label(
-                                RichText::new(format!("→ {}", route.upstream)).color(TEXT_DIM),
+                                RichText::new(format!("→ {}", route.upstream))
+                                    .font(theme::mono(12.0))
+                                    .color(INK_DIM),
                             );
                         });
                     }
                     (Some(_), None) => {
-                        ui.label(RichText::new("sem domínio: não publicada").color(RED));
+                        ui.label(
+                            RichText::new("sem domínio: não publicada")
+                                .font(theme::strong(13.5))
+                                .color(DANGER),
+                        );
                     }
                     (None, domain) => {
-                        ui.label(match (st.instance.is_gateway(), domain) {
+                        let text = match (st.instance.is_gateway(), domain) {
                             (true, Some(d)) => format!("*.{d}"),
                             (true, None) => "sem domínio: o túnel não sobe".into(),
                             (false, _) => "interna (sem subdomínio)".into(),
-                        });
+                        };
+                        let color = if st.instance.is_gateway() && domain.is_none() {
+                            DANGER
+                        } else {
+                            INK_DIM
+                        };
+                        ui.label(RichText::new(text).font(theme::sans(14.0)).color(color));
                     }
                 }
                 ui.end_row();
                 if let Some(access) = mf.route.as_ref().and_then(|r| r.access.as_ref()) {
                     caption(ui, "ACESSO");
-                    ui.label(
-                        RichText::new(access_summary(access))
-                            .font(theme::mono(12.0))
-                            .color(AMBER_DIM),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(access_summary(access))
+                                .font(theme::sans(13.5))
+                                .color(INK_DIM),
+                        )
+                        .wrap(),
                     );
                     ui.end_row();
                 }
                 caption(ui, "PASTA");
                 if ui
-                    .link(RichText::new(st.instance.dir.display().to_string()).color(TEXT))
+                    .link(
+                        RichText::new(st.instance.dir.display().to_string())
+                            .font(theme::mono(12.0))
+                            .color(INK),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
                     let _ = open::that_detached(&st.instance.dir);
@@ -609,22 +742,26 @@ impl Window {
 
         let hook_list: Vec<_> = mf.hooks.entries().collect();
         if !hook_list.is_empty() {
-            ui.add_space(12.0);
+            ui.add_space(16.0);
             caption(ui, &format!("HOOKS · {:02}", hook_list.len()));
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             egui::Grid::new("hooks")
                 .num_columns(2)
-                .spacing([16.0, 4.0])
+                .spacing([18.0, 5.0])
                 .show(ui, |ui| {
                     for (event, hook) in &hook_list {
-                        caption(ui, event.name());
+                        ui.label(
+                            RichText::new(event.name())
+                                .font(theme::mono(11.5))
+                                .color(ACCENT),
+                        );
                         let mut text = hook_text(hook);
                         if let Some(cwd) = hook.cwd() {
                             text.push_str(&format!("  · cwd {cwd}"));
                         }
                         ui.add(
                             egui::Label::new(
-                                RichText::new(text).font(theme::mono(11.5)).color(TEXT),
+                                RichText::new(text).font(theme::mono(12.0)).color(INK),
                             )
                             .wrap(),
                         );
@@ -633,31 +770,48 @@ impl Window {
                 });
         }
 
-        ui.add_space(14.0);
+        ui.add_space(18.0);
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                 let down = matches!(st.health, Health::Down | Health::Unknown);
                 if down {
-                    if flat_button(ui, "► SUBIR", Tone::Amber).clicked() {
+                    let tone = if mf.enabled {
+                        Tone::Primary
+                    } else {
+                        Tone::Secondary
+                    };
+                    if flat_button(ui, "► SUBIR", tone).clicked() {
                         self.submit(Job::Up(name.clone()));
                     }
-                } else if flat_button(ui, "■ PARAR", Tone::Plain).clicked() {
+                } else if flat_button(ui, "■ PARAR", Tone::Secondary).clicked() {
                     self.submit(Job::Down(name.clone()));
                 }
-                if flat_button(ui, "REINICIAR", Tone::Plain).clicked() {
+                if flat_button(ui, "REINICIAR", Tone::Secondary).clicked() {
                     self.submit(Job::Restart(name.clone()));
                 }
-                if flat_button(ui, "↓ ATUALIZAR", Tone::Plain)
+                if flat_button(ui, "↓ ATUALIZAR", Tone::Secondary)
                     .on_hover_text("docker compose pull + up")
                     .clicked()
                 {
                     self.submit(Job::Update(name.clone()));
                 }
+                if flat_button(ui, "LOGS", Tone::Secondary).clicked() {
+                    self.view = View::Logs;
+                    self.submit(Job::Logs(name.clone()));
+                }
+                if flat_button(ui, ".ENV", Tone::Secondary).clicked() {
+                    let env = st.instance.env_file();
+                    if !env.exists() {
+                        let _ = std::fs::write(&env, "");
+                    }
+                    let _ = open::that_detached(env);
+                }
                 if !st.instance.is_gateway() {
                     let (label, tone) = if mf.enabled {
-                        ("DESLIGAR", Tone::Plain)
+                        ("DESLIGAR", Tone::Secondary)
                     } else {
-                        ("LIGAR", Tone::Amber)
+                        ("LIGAR", Tone::Primary)
                     };
                     if flat_button(ui, label, tone)
                         .on_hover_text("liga/desliga do boot e do gateway")
@@ -666,48 +820,56 @@ impl Window {
                         self.submit(Job::SetEnabled(name.clone(), !mf.enabled));
                     }
                 }
-                if flat_button(ui, "LOGS", Tone::Plain).clicked() {
-                    self.view = View::Logs;
-                    self.submit(Job::Logs(name.clone()));
-                }
-                if flat_button(ui, ".ENV", Tone::Plain).clicked() {
-                    let env = st.instance.env_file();
-                    if !env.exists() {
-                        let _ = std::fs::write(&env, "");
-                    }
-                    let _ = open::that_detached(env);
-                }
-                if !st.instance.is_gateway() && flat_button(ui, "REMOVER", Tone::Red).clicked() {
-                    self.confirm_remove = Some((name.clone(), false));
-                }
             });
+            if !st.instance.is_gateway() {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if flat_button(ui, "REMOVER", Tone::Danger).clicked() {
+                            self.confirm_remove = Some((name.clone(), false));
+                        }
+                        ui.label(
+                            RichText::new("remove a instância e move a pasta para _removidas/")
+                                .font(theme::sans(12.0))
+                                .color(INK_DIM),
+                        );
+                    });
+                });
+            }
         });
 
         if let Some((target, volumes)) = &mut self.confirm_remove
             && *target == name
         {
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             let mut go = false;
             let mut cancel = false;
             egui::Frame::new()
-                .stroke(Stroke::new(1.0, RED))
-                .inner_margin(egui::Margin::same(12))
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, DANGER))
+                .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| {
                     ui.label(
-                        RichText::new(format!("REMOVER {}?", name.to_uppercase()))
-                            .font(theme::strong(13.0))
-                            .color(RED),
+                        RichText::new(format!("REMOVER {name}?"))
+                            .font(theme::title(20.0))
+                            .color(DANGER),
                     );
-                    ui.label(
-                        RichText::new(
-                            "Para os containers e move a pasta para _removidas/, na pasta de instâncias. Nada é apagado do disco.",
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "Para os containers e move a pasta para _removidas/, na pasta de instâncias. Nada é apagado do disco.",
+                            )
+                            .font(theme::sans(13.5))
+                            .color(INK),
                         )
-                        .color(TEXT_DIM),
+                        .wrap(),
                     );
+                    ui.add_space(4.0);
                     ui.checkbox(volumes, "apagar também os volumes do Docker (dados)");
+                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        go = flat_button(ui, "CONFIRMAR", Tone::Red).clicked();
-                        cancel = flat_button(ui, "CANCELAR", Tone::Plain).clicked();
+                        go = flat_button(ui, "CONFIRMAR", Tone::Danger).clicked();
+                        cancel = flat_button(ui, "CANCELAR", Tone::Secondary).clicked();
                     });
                 });
             if go {
@@ -723,39 +885,56 @@ impl Window {
             }
         }
 
-        ui.add_space(16.0);
+        ui.add_space(20.0);
         caption(ui, &format!("CONTAINERS · {:02}", st.containers.len()));
+        ui.add_space(6.0);
         rule(ui);
         if st.containers.is_empty() {
-            ui.label(RichText::new("nenhum container").color(TEXT_DIM));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("nenhum container")
+                    .font(theme::sans(13.5))
+                    .color(INK_DIM),
+            );
         }
         let time = ui.input(|i| i.time);
         egui::Grid::new("containers")
             .num_columns(4)
-            .spacing([16.0, 6.0])
+            .spacing([18.0, 8.0])
             .striped(false)
             .show(ui, |ui| {
                 for c in &st.containers {
                     let (color, blink) = match (c.state.as_str(), c.health.as_str()) {
-                        ("running", "unhealthy") | ("restarting", _) | ("dead", _) => (RED, false),
-                        ("running", "starting") => (AMBER, true),
-                        ("running", _) => (AMBER, false),
-                        _ => (TEXT_DIM, false),
+                        ("running", "unhealthy") | ("restarting", _) | ("dead", _) => {
+                            (DANGER, false)
+                        }
+                        ("running", "starting") => (WARN, true),
+                        ("running", _) => (OK, false),
+                        _ => (INK_DIM, false),
                     };
                     ui.horizontal(|ui| {
                         led_dot(ui, color, blink, time);
-                        ui.label(RichText::new(&c.service).font(theme::strong(12.5)));
+                        ui.label(
+                            RichText::new(&c.service)
+                                .font(theme::strong(14.0))
+                                .color(INK),
+                        );
                     });
-                    ui.label(RichText::new(&c.state).color(color));
+                    ui.label(RichText::new(&c.state).font(theme::mono(12.0)).color(color));
                     ui.label(
                         RichText::new(if c.health.is_empty() {
                             "—"
                         } else {
                             &c.health
                         })
-                        .color(TEXT_DIM),
+                        .font(theme::mono(11.5))
+                        .color(INK_DIM),
                     );
-                    ui.label(RichText::new(&c.status).color(TEXT_DIM));
+                    ui.label(
+                        RichText::new(&c.status)
+                            .font(theme::sans(13.0))
+                            .color(INK_DIM),
+                    );
                     ui.end_row();
                 }
             });
@@ -767,44 +946,62 @@ impl Window {
         let name = self.selected.clone().unwrap_or_default();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("LOGS · {}", name.to_uppercase())).font(theme::strong(18.0)),
+                RichText::new(format!("LOGS · {name}"))
+                    .font(theme::title(32.0))
+                    .color(INK),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if flat_button(ui, "← VOLTAR", Tone::Plain).clicked() {
+                if flat_button(ui, "← VOLTAR", Tone::Secondary).clicked() {
                     self.view = View::Instance;
                 }
-                if flat_button(ui, "ATUALIZAR", Tone::Amber).clicked() {
+                if flat_button(ui, "ATUALIZAR", Tone::Primary).clicked() {
                     self.submit(Job::Logs(name.clone()));
                 }
             });
         });
-        rule(ui);
+        ui.add_space(10.0);
+        rule_dark(ui);
         let s = self.shell.backend.state();
         match s.logs.as_ref().filter(|l| l.instance == name) {
             None => {
-                ui.label(RichText::new("buscando…").color(TEXT_DIM));
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new("buscando…")
+                        .font(theme::sans(14.0))
+                        .color(INK_DIM),
+                );
             }
             Some(logs) => {
+                ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!(
                         "últimas 400 linhas · {}",
                         logs.fetched.format("%H:%M:%S")
                     ))
                     .font(theme::mono(11.0))
-                    .color(TEXT_DIM),
+                    .color(INK_DIM),
                 );
-                egui::ScrollArea::both()
-                    .stick_to_bottom(true)
-                    .auto_shrink([false, false])
+                ui.add_space(6.0);
+                egui::Frame::new()
+                    .fill(PANEL)
+                    .stroke(Stroke::new(1.0, LINE))
+                    .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&logs.text)
-                                    .font(theme::mono(11.5))
-                                    .color(TEXT),
-                            )
-                            .extend(),
-                        );
+                        ui.set_min_width(ui.available_width());
+                        egui::ScrollArea::both()
+                            .stick_to_bottom(true)
+                            .auto_shrink([false, false])
+                            .max_height(ui.available_height().max(120.0) - 4.0)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&logs.text)
+                                            .font(theme::mono(12.0))
+                                            .color(INK),
+                                    )
+                                    .extend(),
+                                );
+                            });
                     });
             }
         }
@@ -813,16 +1010,21 @@ impl Window {
     // ---------------------------------------------------------------- nova
 
     fn new_form(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("NOVA INSTÂNCIA").font(theme::strong(22.0)));
+        ui.label(
+            RichText::new("NOVA INSTÂNCIA")
+                .font(theme::title(32.0))
+                .color(INK),
+        );
         ui.label(
             RichText::new(
                 "Cria a pasta com compose.yaml, srv.toml e .env. Depois é só editar à vontade.",
             )
-            .color(TEXT_DIM),
+            .font(theme::sans(14.5))
+            .color(INK_DIM),
         );
-        ui.add_space(10.0);
-        rule(ui);
-        ui.add_space(8.0);
+        ui.add_space(12.0);
+        rule_dark(ui);
+        ui.add_space(12.0);
         let domain = self
             .shell
             .backend
@@ -851,10 +1053,15 @@ impl Window {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut f.subdomain)
+                            .font(theme::sans(14.5))
                             .hint_text("vazio = não publica")
-                            .desired_width(200.0),
+                            .desired_width(220.0),
                     );
-                    ui.label(RichText::new(format!(".{domain}")).color(TEXT_DIM));
+                    ui.label(
+                        RichText::new(format!(".{domain}"))
+                            .font(theme::mono(12.5))
+                            .color(INK_DIM),
+                    );
                 });
                 ui.end_row();
                 caption(ui, "BOOT");
@@ -862,12 +1069,16 @@ impl Window {
                 ui.end_row();
             });
         if let Some(err) = &self.form_error {
-            ui.add_space(6.0);
-            ui.label(RichText::new(format!("erro · {err}")).color(RED));
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!("erro · {err}"))
+                    .font(theme::sans(13.5))
+                    .color(DANGER),
+            );
         }
-        ui.add_space(12.0);
+        ui.add_space(16.0);
         ui.horizontal(|ui| {
-            if flat_button(ui, "CRIAR", Tone::Amber).clicked() {
+            if flat_button(ui, "CRIAR", Tone::Primary).clicked() {
                 match self.form_spec() {
                     Ok(spec) => {
                         self.submit(Job::Create(spec));
@@ -881,7 +1092,7 @@ impl Window {
                     Err(err) => self.form_error = Some(err),
                 }
             }
-            if flat_button(ui, "CANCELAR", Tone::Plain).clicked() {
+            if flat_button(ui, "CANCELAR", Tone::Secondary).clicked() {
                 self.view = View::Instance;
                 self.form_error = None;
             }
@@ -892,44 +1103,47 @@ impl Window {
         let connected = self.shell.backend.state().cloudflare;
         ui.label(
             RichText::new("CLOUDFLARE")
-                .font(theme::strong(20.0))
-                .color(TEXT),
+                .font(theme::title(32.0))
+                .color(INK),
         );
-        ui.label(
-            RichText::new(
-                "Com um API token, o srv-local cria o túnel, as rotas e o DNS de cada \
-                 instância sozinho e passa o token do túnel ao cloudflared. Nada de \
-                 painel nem de .env.",
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "Com um API token, o srv-local cria o túnel, as rotas e o DNS de cada \
+                     instância sozinho e passa o token do túnel ao cloudflared. Nada de \
+                     painel nem de .env.",
+                )
+                .font(theme::sans(14.5))
+                .color(INK_DIM),
             )
-            .font(theme::mono(12.0))
-            .color(TEXT_DIM),
+            .wrap(),
         );
         ui.add_space(12.0);
-        rule(ui);
-        ui.add_space(12.0);
+        rule_dark(ui);
+        ui.add_space(14.0);
         if connected {
             ui.horizontal(|ui| {
-                led_dot(ui, AMBER, false, 0.0);
+                led_dot(ui, OK, false, 0.0);
                 ui.label(
                     RichText::new("TOKEN GUARDADO NO GERENCIADOR DE CREDENCIAIS")
-                        .font(theme::strong(12.0))
-                        .color(AMBER),
+                        .font(theme::strong(12.5))
+                        .color(OK),
                 );
             });
-            ui.add_space(18.0);
+            ui.add_space(20.0);
             self.zone_picker(ui);
-            ui.add_space(16.0);
+            ui.add_space(18.0);
             let has_domain = self.shell.backend.state().domain.is_some();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(has_domain, |ui| {
-                    if flat_button(ui, "SINCRONIZAR AGORA", Tone::Amber).clicked() {
+                    if flat_button(ui, "SINCRONIZAR AGORA", Tone::Primary).clicked() {
                         self.submit(Job::Sync);
                     }
                 });
-                if flat_button(ui, "RELER ZONAS", Tone::Plain).clicked() {
+                if flat_button(ui, "RELER ZONAS", Tone::Secondary).clicked() {
                     self.submit(Job::LoadZones);
                 }
-                if flat_button(ui, "DESCONECTAR", Tone::Red).clicked() {
+                if flat_button(ui, "DESCONECTAR", Tone::Danger).clicked() {
                     self.zones_requested = false;
                     self.submit(Job::CloudflareLogout);
                 }
@@ -939,35 +1153,41 @@ impl Window {
         self.zones_requested = false;
         if let Some(err) = self.shell.backend.state().zones_error.clone() {
             alarm(ui, "A CONEXÃO FALHOU", &err);
-            ui.add_space(14.0);
+            ui.add_space(16.0);
         }
         caption(ui, "1 · CRIE UM API TOKEN COM");
-        ui.add_space(4.0);
-        for line in [
-            "Conta  →  Cloudflare Tunnel         →  Editar",
-            "Conta  →  Access: Apps and Policies →  Editar   (só com [route.access])",
-            "Zona   →  DNS                       →  Editar",
-            "Zona   →  Zona                      →  Ler",
-        ] {
-            ui.label(RichText::new(line).font(theme::mono(12.5)).color(TEXT));
-        }
         ui.add_space(6.0);
-        if flat_button(ui, "↗ ABRIR API TOKENS NA CLOUDFLARE", Tone::Plain).clicked() {
+        egui::Frame::new()
+            .fill(PANEL)
+            .stroke(Stroke::new(1.0, LINE))
+            .inner_margin(egui::Margin::symmetric(14, 12))
+            .show(ui, |ui| {
+                for line in [
+                    "Conta  →  Cloudflare Tunnel         →  Editar",
+                    "Conta  →  Access: Apps and Policies →  Editar   (só com [route.access])",
+                    "Zona   →  DNS                       →  Editar",
+                    "Zona   →  Zona                      →  Ler",
+                ] {
+                    ui.label(RichText::new(line).font(theme::mono(12.0)).color(INK));
+                }
+            });
+        ui.add_space(8.0);
+        if flat_button(ui, "↗ ABRIR API TOKENS NA CLOUDFLARE", Tone::Secondary).clicked() {
             let _ = open::that_detached("https://dash.cloudflare.com/profile/api-tokens");
         }
-        ui.add_space(16.0);
+        ui.add_space(18.0);
         caption(ui, "2 · COLE O TOKEN");
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.cf_token)
                     .password(!self.cf_show)
                     .font(theme::mono(13.0))
                     .hint_text("clique e cole com Ctrl+V")
-                    .desired_width(420.0),
+                    .desired_width(400.0),
             );
             let toggle = if self.cf_show { "ESCONDER" } else { "MOSTRAR" };
-            if flat_button(ui, toggle, Tone::Plain).clicked() {
+            if flat_button(ui, toggle, Tone::Secondary).clicked() {
                 self.cf_show = !self.cf_show;
             }
         });
@@ -975,14 +1195,14 @@ impl Window {
         // O campo mascara o token; o contador mostra que algo foi colado.
         let len = self.cf_token.trim().chars().count();
         let (text, color) = match len {
-            0 => ("vazio".to_owned(), TEXT_DIM),
-            n => (format!("{n} caracteres colados"), AMBER),
+            0 => ("vazio".to_owned(), INK_DIM),
+            n => (format!("{n} caracteres colados"), ACCENT),
         };
         ui.label(RichText::new(text).font(theme::mono(11.5)).color(color));
         ui.add_space(12.0);
         let ready = len > 0;
         ui.add_enabled_ui(ready, |ui| {
-            if flat_button(ui, "CONECTAR", Tone::Amber).clicked() {
+            if flat_button(ui, "CONECTAR", Tone::Primary).clicked() {
                 let token = std::mem::take(&mut self.cf_token);
                 self.cf_show = false;
                 self.submit(Job::CloudflareLogin(Secret(token.trim().to_owned())));
@@ -1015,8 +1235,12 @@ impl Window {
                 self.submit(Job::LoadZones);
             }
             ui.horizontal(|ui| {
-                led_dot(ui, AMBER, true, time);
-                ui.label(RichText::new("lendo zonas…").color(TEXT_DIM));
+                led_dot(ui, WARN, true, time);
+                ui.label(
+                    RichText::new("lendo zonas…")
+                        .font(theme::sans(14.0))
+                        .color(INK_DIM),
+                );
             });
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(120));
@@ -1039,9 +1263,9 @@ impl Window {
             .and_then(|d| srv_local::cloudflare::zone_for(d, &zones))
             .map(|z| z.id.clone());
         let mut pick = None;
-        for (i, zone) in zones.iter().enumerate() {
+        for zone in &zones {
             let is_chosen = chosen.as_deref() == Some(zone.id.as_str());
-            let response = zone_row(ui, i + 1, zone, is_chosen, domain.as_deref(), time);
+            let response = zone_row(ui, zone, is_chosen, domain.as_deref(), time);
             if response.clicked() && !is_chosen && !busy {
                 pick = Some(zone.name.clone());
             }
@@ -1054,17 +1278,18 @@ impl Window {
         match (&domain, &chosen) {
             (None, _) => {
                 ui.horizontal_wrapped(|ui| {
-                    led_dot(ui, RED, true, time);
+                    led_dot(ui, DANGER, true, time);
                     ui.label(
                         RichText::new("SEM DOMÍNIO")
-                            .font(theme::strong(12.0))
-                            .color(RED),
+                            .font(theme::strong(12.5))
+                            .color(DANGER),
                     );
                     ui.label(
                         RichText::new(
                             "o túnel não sobe e nada é publicado. Clique numa zona para usar.",
                         )
-                        .color(TEXT_DIM),
+                        .font(theme::sans(13.5))
+                        .color(INK_DIM),
                     );
                 });
                 ui.ctx()
@@ -1076,23 +1301,31 @@ impl Window {
                         "{d} não está em nenhuma zona deste token: a sincronização vai falhar. \
                          Escolha uma zona acima."
                     ))
-                    .color(RED),
+                    .font(theme::sans(13.5))
+                    .color(DANGER),
                 );
             }
             (Some(_), Some(_)) => {
-                ui.label(
-                    RichText::new(
-                        "Trocar de zona recria rotas e DNS no domínio novo e apaga os \
-                         registros antigos que o srv-local criou.",
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "Trocar de zona recria rotas e DNS no domínio novo e apaga os \
+                             registros antigos que o srv-local criou.",
+                        )
+                        .font(theme::sans(13.5))
+                        .color(INK_DIM),
                     )
-                    .font(theme::mono(11.5))
-                    .color(TEXT_DIM),
+                    .wrap(),
                 );
             }
         }
         if let Some(err) = error {
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("erro · {err}")).color(RED));
+            ui.label(
+                RichText::new(format!("erro · {err}"))
+                    .font(theme::sans(13.5))
+                    .color(DANGER),
+            );
         }
     }
 
@@ -1123,45 +1356,82 @@ impl Window {
 
 #[derive(Clone, Copy)]
 enum Tone {
-    Amber,
-    Plain,
-    Red,
+    Primary,
+    Secondary,
+    Danger,
 }
 
-/// Botão retangular de 1 px; âmbar e vermelho para ação principal e perigo.
+/// Botão de bancada: preenchimento chapado, canto de 2 px e estados claros.
+/// O primário é o único cheio de acento; o perigo só ganha cor cheia no hover.
 fn flat_button(ui: &mut Ui, label: &str, tone: Tone) -> egui::Response {
-    let color = match tone {
-        Tone::Amber => AMBER,
-        Tone::Plain => TEXT,
-        Tone::Red => RED,
+    let enabled = ui.is_enabled();
+    let font = theme::strong(13.0);
+    let probe = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), INK);
+    let size = egui::vec2((probe.size().x + 26.0).max(48.0).ceil(), 31.0);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
     };
-    let border = match tone {
-        Tone::Amber => AMBER_DIM,
-        Tone::Plain => LINE,
-        Tone::Red => RED,
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let hovered = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let (fill, border, text) = match (tone, enabled, hovered, pressed) {
+        (_, false, _, _) => (BG, LINE, INK_DIM),
+        (Tone::Primary, true, false, false) => (ACCENT, ACCENT, PAPER),
+        (Tone::Primary, true, _, _) if pressed => (INK, INK, PAPER),
+        (Tone::Primary, true, _, _) => (ACCENT_DARK, ACCENT_DARK, PAPER),
+        (Tone::Secondary, true, false, false) => (PANEL, LINE_DARK, INK),
+        (Tone::Secondary, true, _, _) if pressed => (INK, INK, PAPER),
+        (Tone::Secondary, true, _, _) => (RAISED, INK, INK),
+        (Tone::Danger, true, false, false) => (BG, DANGER, DANGER),
+        (Tone::Danger, true, _, _) if pressed => (INK, INK, PAPER),
+        (Tone::Danger, true, _, _) => (DANGER, DANGER, PAPER),
     };
-    ui.add(
-        egui::Button::new(RichText::new(label).font(theme::strong(11.5)).color(color))
-            .fill(BG)
-            .stroke(Stroke::new(1.0, border))
-            .corner_radius(0.0),
-    )
+    let p = ui.painter();
+    p.rect_filled(rect, 2.0, fill);
+    p.rect_stroke(
+        rect.shrink(0.5),
+        2.0,
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, text);
+    let pos = rect.center() - galley.size() / 2.0;
+    ui.painter().galley(pos, galley, text);
+    if hovered {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
-/// Bloco de alarme: LED vermelho, título e a explicação.
+fn line_color(kind: LineKind) -> Color32 {
+    match kind {
+        LineKind::Step => INK,
+        LineKind::Ok => OK,
+        LineKind::Error => DANGER,
+        LineKind::Info => INK_DIM,
+    }
+}
+
+/// Bloco de alarme: ponto vermelho, título e a explicação.
 fn alarm(ui: &mut Ui, title: &str, text: &str) {
     // A moldura ocupa a largura do conteúdo: limita antes de abrir.
     let width = (ui.available_width() - 26.0).min(560.0);
     egui::Frame::new()
-        .stroke(Stroke::new(1.0, RED))
-        .inner_margin(egui::Margin::symmetric(12, 10))
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, DANGER))
+        .inner_margin(egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.set_width(width);
             ui.horizontal(|ui| {
-                led_dot(ui, RED, false, 0.0);
-                ui.label(RichText::new(title).font(theme::strong(12.5)).color(RED));
+                led_dot(ui, DANGER, false, 0.0);
+                ui.label(RichText::new(title).font(theme::strong(13.0)).color(DANGER));
             });
-            ui.label(RichText::new(text).font(theme::mono(12.0)).color(TEXT));
+            ui.add(egui::Label::new(RichText::new(text).font(theme::sans(13.5)).color(INK)).wrap());
         });
 }
 
@@ -1178,17 +1448,16 @@ fn zone_status(status: &str) -> Option<String> {
     }
 }
 
-/// Uma zona: `Z01 ● exemplo.com ……… EM USO`. Âmbar aceso na escolhida.
+/// Uma zona: `● exemplo.com ……… EM USO`. O acento marca a escolhida.
 fn zone_row(
     ui: &mut Ui,
-    unit: usize,
     zone: &srv_local::cloudflare::Zone,
     chosen: bool,
     domain: Option<&str>,
     time: f64,
 ) -> egui::Response {
-    let width = ui.available_width().min(560.0);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 34.0), Sense::click());
+    let width = ui.available_width().min(620.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 42.0), Sense::click());
     let hovered = response.hovered() && !chosen;
     let p = ui.painter();
     if chosen || hovered {
@@ -1196,9 +1465,9 @@ fn zone_row(
     }
     if chosen {
         p.rect_filled(
-            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+            egui::Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())),
             0.0,
-            AMBER,
+            ACCENT,
         );
     }
     p.hline(
@@ -1206,29 +1475,22 @@ fn zone_row(
         rect.bottom() - 0.5,
         Stroke::new(1.0, LINE),
     );
-    let left = rect.left() + 14.0;
+    let left = rect.left() + 18.0;
     let mid = rect.center().y;
-    p.text(
-        egui::pos2(left, mid),
-        egui::Align2::LEFT_CENTER,
-        format!("Z{unit:02}"),
-        theme::mono(11.0),
-        TEXT_DIM,
-    );
     paint_led(
         ui,
-        egui::pos2(left + 42.0, mid),
-        if chosen { AMBER } else { TEXT_DIM },
+        egui::pos2(left, mid),
+        if chosen { ACCENT } else { INK_DIM },
         false,
         time,
     );
     let p = ui.painter();
     let name = p.text(
-        egui::pos2(left + 60.0, mid),
+        egui::pos2(left + 18.0, mid),
         egui::Align2::LEFT_CENTER,
         &zone.name,
-        theme::strong(13.5),
-        if chosen { AMBER } else { TEXT },
+        theme::strong(15.0),
+        INK,
     );
     // Subdomínio da zona em uso: mostra o domínio inteiro ao lado.
     if chosen && let Some(d) = domain.filter(|d| !d.eq_ignore_ascii_case(&zone.name)) {
@@ -1237,10 +1499,10 @@ fn zone_row(
             egui::Align2::LEFT_CENTER,
             format!("→ {d}"),
             theme::mono(11.5),
-            TEXT_DIM,
+            INK_DIM,
         );
     }
-    let right = rect.right() - 12.0;
+    let right = rect.right() - 14.0;
     let status = zone_status(&zone.status);
     let mut x = right;
     if let Some(status) = &status {
@@ -1248,15 +1510,15 @@ fn zone_row(
             egui::pos2(x, mid),
             egui::Align2::RIGHT_CENTER,
             status,
-            theme::strong(11.0),
-            RED,
+            theme::strong(11.5),
+            DANGER,
         );
-        x = r.left() - 12.0;
+        x = r.left() - 14.0;
     }
     let tag = if chosen {
-        Some(("EM USO", AMBER))
+        Some(("EM USO", ACCENT))
     } else if hovered {
-        Some(("USAR", AMBER_DIM))
+        Some(("USAR", ACCENT))
     } else {
         None
     };
@@ -1265,7 +1527,7 @@ fn zone_row(
             egui::pos2(x, mid),
             egui::Align2::RIGHT_CENTER,
             tag,
-            theme::strong(11.0),
+            theme::strong(11.5),
             color,
         );
     }
@@ -1273,7 +1535,7 @@ fn zone_row(
         p.rect_stroke(
             rect.shrink(0.5),
             0.0,
-            Stroke::new(1.0, AMBER_DIM),
+            Stroke::new(1.0, ACCENT),
             StrokeKind::Inside,
         );
     }
@@ -1307,24 +1569,43 @@ fn hook_text(hook: &Hook) -> String {
     }
 }
 
-fn caption(ui: &mut Ui, text: &str) {
-    ui.label(
-        RichText::new(text)
-            .font(theme::strong(10.5))
-            .color(TEXT_DIM),
-    );
+/// Corta um texto com `…` para caber em `max_width` na fonte dada.
+fn elide(ui: &Ui, text: &str, font: eframe::egui::FontId, max_width: f32) -> String {
+    let width = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.to_owned(), font.clone(), INK_DIM)
+            .size()
+            .x
+    };
+    if width(text) <= max_width {
+        return text.to_owned();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let candidate: String = chars.iter().collect::<String>() + "…";
+        let candidate = if chars.last() == Some(&' ') {
+            candidate.trim_end().to_owned()
+        } else {
+            candidate
+        };
+        if width(&candidate) <= max_width {
+            return candidate;
+        }
+    }
+    "…".into()
 }
 
-fn kv(ui: &mut Ui, k: &str, v: &str) {
-    caption(ui, k);
-    ui.label(RichText::new(v).font(theme::strong(12.5)).color(TEXT));
+fn caption(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).font(theme::strong(11.0)).color(INK_DIM));
 }
 
 fn field(ui: &mut Ui, value: &mut String, hint: &str) {
     ui.add(
         egui::TextEdit::singleline(value)
+            .font(theme::sans(14.5))
             .hint_text(hint)
-            .desired_width(320.0),
+            .desired_width(340.0),
     );
 }
 
@@ -1336,14 +1617,22 @@ fn rule(ui: &mut Ui) {
     ui.add_space(1.0);
 }
 
-fn divider(ui: &mut Ui) {
-    ui.add_space(6.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 18.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, LINE);
-    ui.add_space(6.0);
+fn rule_dark(ui: &mut Ui) {
+    let rect = ui.available_rect_before_wrap();
+    let y = rect.top();
+    ui.painter()
+        .hline(rect.left()..=rect.right(), y, Stroke::new(1.0, LINE_DARK));
+    ui.add_space(1.0);
 }
 
-/// LED redondo; piscando, alterna entre aceso e apagado.
+fn divider(ui: &mut Ui) {
+    ui.add_space(8.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 20.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, LINE);
+    ui.add_space(8.0);
+}
+
+/// LED de estado; piscando, alterna entre aceso e apagado.
 fn led_dot(ui: &mut Ui, color: Color32, blink: bool, time: f64) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
     paint_led(ui, rect.center(), color, blink, time);
@@ -1352,46 +1641,67 @@ fn led_dot(ui: &mut Ui, color: Color32, blink: bool, time: f64) {
 fn paint_led(ui: &Ui, center: egui::Pos2, color: Color32, blink: bool, time: f64) {
     let lit = !blink || (time * 2.5).sin() > -0.2;
     let p = ui.painter();
-    if lit && color != TEXT_DIM {
-        // Halo do fósforo.
-        p.circle_filled(center, 8.0, color.gamma_multiply(0.18));
-        p.circle_filled(center, 4.5, color);
+    let dim = color == INK_DIM || color == LINE_DARK;
+    if dim || !lit {
+        p.circle_filled(center, 4.3, BG);
+        p.circle_stroke(center, 4.0, Stroke::new(1.3, LINE_DARK));
     } else {
-        p.circle_stroke(center, 4.0, Stroke::new(1.0, TEXT_DIM));
+        p.circle_filled(
+            center,
+            6.2,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 44),
+        );
+        p.circle_filled(center, 3.8, color);
     }
 }
 
 fn health_style(h: Health) -> (Color32, &'static str) {
     match h {
-        Health::Up => (AMBER, "NO AR"),
-        Health::Starting => (AMBER, "SUBINDO"),
-        Health::Degraded => (RED, "PROBLEMA"),
-        Health::Down => (TEXT_DIM, "PARADA"),
-        Health::Unknown => (TEXT_DIM, "SEM DOCKER"),
+        Health::Up => (OK, "NO AR"),
+        Health::Starting => (WARN, "SUBINDO"),
+        Health::Degraded => (DANGER, "PROBLEMA"),
+        Health::Down => (INK_DIM, "PARADA"),
+        Health::Unknown => (INK_DIM, "SEM DOCKER"),
     }
 }
 
-/// Uma unidade do rack: `U01 ● nome / rota ………… ESTADO 2/2 BOOT`.
+fn status_badge(ui: &mut Ui, health: Health) {
+    let (color, label) = health_style(health);
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            28,
+        ))
+        .stroke(Stroke::new(1.0, color))
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(10, 5))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).font(theme::strong(11.5)).color(color));
+        });
+}
+
+/// Uma linha da lista: `● nome / rota ………… ESTADO 2/2 BOOT`.
 fn rack_row(
     ui: &mut Ui,
-    unit: usize,
     st: &Status,
     selected: bool,
     domain: Option<&str>,
     time: f64,
 ) -> egui::Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 52.0), Sense::click());
-    let p = ui.painter();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 64.0), Sense::click());
     let hovered = response.hovered();
+    let p = ui.painter();
     if selected || hovered {
         p.rect_filled(rect, 0.0, RAISED);
     }
     if selected {
         p.rect_filled(
-            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+            egui::Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())),
             0.0,
-            AMBER,
+            ACCENT,
         );
     }
     p.hline(
@@ -1401,35 +1711,29 @@ fn rack_row(
     );
 
     let mf = &st.instance.manifest;
-    let left = rect.left() + 16.0;
+    let left = rect.left() + 20.0;
     let mid = rect.center().y;
-    p.text(
-        egui::pos2(left, mid),
-        egui::Align2::LEFT_CENTER,
-        format!("U{unit:02}"),
-        theme::mono(11.0),
-        TEXT_DIM,
-    );
     let (color, label) = health_style(st.health);
     let led_color = if st.health == Health::Down && !mf.enabled {
-        TEXT_DIM
+        LINE_DARK
     } else {
         color
     };
     paint_led(
         ui,
-        egui::pos2(left + 44.0, mid),
+        egui::pos2(left, mid),
         led_color,
         st.health == Health::Starting,
         time,
     );
     let p = ui.painter();
-    let name_color = if mf.enabled { TEXT } else { TEXT_DIM };
+    let name_color = if mf.enabled { INK } else { INK_DIM };
+    let right = rect.right() - 16.0;
     p.text(
-        egui::pos2(left + 62.0, mid - 8.0),
+        egui::pos2(left + 22.0, mid - 10.0),
         egui::Align2::LEFT_CENTER,
         &st.instance.name,
-        theme::strong(13.5),
+        theme::title(20.0),
         name_color,
     );
     let sub = match (&mf.route, st.instance.is_gateway(), domain) {
@@ -1438,17 +1742,17 @@ fn rack_row(
         (None, true, None) => "sem domínio · túnel parado".into(),
         _ => "interna".into(),
     };
+    let sub_room = (right - (left + 22.0) - 88.0).max(40.0);
+    let sub = elide(ui, &sub, theme::mono(11.0), sub_room);
     p.text(
-        egui::pos2(left + 62.0, mid + 9.0),
+        egui::pos2(left + 22.0, mid + 11.0),
         egui::Align2::LEFT_CENTER,
         sub,
         theme::mono(11.0),
-        TEXT_DIM,
+        INK_DIM,
     );
-
-    let right = rect.right() - 14.0;
     p.text(
-        egui::pos2(right, mid - 8.0),
+        egui::pos2(right, mid - 10.0),
         egui::Align2::RIGHT_CENTER,
         label,
         theme::strong(11.5),
@@ -1457,19 +1761,11 @@ fn rack_row(
     let running = st.containers.iter().filter(|c| c.is_running()).count();
     let boot = if mf.enabled { "BOOT" } else { "MANUAL" };
     p.text(
-        egui::pos2(right, mid + 9.0),
+        egui::pos2(right, mid + 11.0),
         egui::Align2::RIGHT_CENTER,
         format!("{running}/{} · {boot}", st.containers.len()),
-        theme::mono(10.5),
-        if mf.enabled { AMBER_DIM } else { TEXT_DIM },
+        theme::mono(11.0),
+        INK_DIM,
     );
-    if hovered {
-        p.rect_stroke(
-            rect.shrink(0.5),
-            0.0,
-            Stroke::new(1.0, AMBER_DIM),
-            StrokeKind::Inside,
-        );
-    }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

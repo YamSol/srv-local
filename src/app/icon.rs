@@ -1,8 +1,8 @@
-//! Ícone desenhado em código: uma unidade de rack com um LED.
+//! Ícone desenhado em código: uma plaqueta de instrumento com um LED.
 //!
 //! A cor do LED diz o estado geral, então o ícone da bandeja muda sozinho:
-//! âmbar aceso quando tudo que está ligado está no ar, vermelho quando algo
-//! falhou, apagado quando o Docker não responde.
+//! verde quando tudo que está ligado está no ar, vermelho quando algo falhou,
+//! ocre trabalhando e apagado quando o Docker não responde.
 
 use super::theme;
 
@@ -23,16 +23,16 @@ pub fn render(led: Led, size: u32) -> Vec<u8> {
     let s = size as f32;
     let mut px = vec![0u8; (size * size * 4) as usize];
     let body = theme::rgb(theme::PANEL);
-    let edge = theme::rgb(theme::AMBER);
+    let edge = theme::rgb(theme::INK);
     let slot = theme::rgb(theme::LINE);
     let led_rgb = match led {
-        Led::Ok => theme::rgb(theme::AMBER),
-        Led::Alert => theme::rgb(theme::RED),
-        Led::Busy => theme::rgb(theme::AMBER_DIM),
-        Led::Off => theme::rgb(theme::TEXT_DIM),
+        Led::Ok => theme::rgb(theme::OK),
+        Led::Alert => theme::rgb(theme::DANGER),
+        Led::Busy => theme::rgb(theme::WARN),
+        Led::Off => theme::rgb(theme::LINE_DARK),
     };
 
-    // Corpo: um retângulo largo (unidade de rack) com borda âmbar de 1/16.
+    // Corpo: uma plaqueta retangular com borda de tinta de 1/16.
     let (top, bottom) = (s * 0.22, s * 0.78);
     let border = (s / 16.0).max(1.0);
     // LED: círculo à direita; ranhuras de ventilação à esquerda.
@@ -76,7 +76,7 @@ mod tests {
         assert_eq!(px.len(), 32 * 32 * 4);
         assert_eq!(px[3], 0, "canto transparente");
         let center = ((16 * 32 + 22) * 4) as usize;
-        assert_eq!(&px[center..center + 3], &theme::rgb(theme::AMBER));
+        assert_eq!(&px[center..center + 3], &theme::rgb(theme::OK));
     }
 
     #[test]
