@@ -68,8 +68,16 @@ pub fn open(shell: &Rc<Shell>, snapshot: Option<Snapshot>) -> eframe::Result<()>
             let mut window = Window::new(shell);
             if let Some(snap) = snapshot {
                 window.selected = snap.select.clone();
-                if snap.view == "cloudflare" {
-                    window.view = View::Cloudflare;
+                if snap.view == "settings" || snap.view == "cloudflare" {
+                    window.view = View::Settings;
+                    window.root_input = window
+                        .shell
+                        .backend
+                        .state()
+                        .root
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
                 }
                 if snap.view == "new" {
                     window.view = View::New;
@@ -95,7 +103,7 @@ enum View {
     Instance,
     Logs,
     New,
-    Cloudflare,
+    Settings,
 }
 
 #[derive(Default)]
@@ -156,6 +164,24 @@ impl Window {
 
     fn submit(&self, job: Job) {
         self.shell.backend.submit(job);
+    }
+
+    /// Abre Configurações com a pasta de instâncias atual no campo.
+    fn go_settings(&mut self) {
+        if self.view == View::Settings {
+            return;
+        }
+        self.view = View::Settings;
+        self.form_error = None;
+        self.confirm_remove = None;
+        self.root_input = self
+            .shell
+            .backend
+            .state()
+            .root
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
     }
 }
 
@@ -257,7 +283,7 @@ impl eframe::App for Window {
                         match self.view {
                             View::New => self.new_form(ui),
                             View::Logs => self.logs(ui),
-                            View::Cloudflare => self.cloudflare(ui),
+                            View::Settings => self.settings(ui),
                             View::Instance => self.detail(ui),
                         }
                     });
@@ -306,6 +332,7 @@ impl Window {
         let s = self.shell.backend.state();
         let time = ui.input(|i| i.time);
         let mut install_update = false;
+        let mut open_settings = false;
         ui.horizontal_centered(|ui| {
             ui.label(
                 RichText::new("SRV-LOCAL")
@@ -355,11 +382,15 @@ impl Window {
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .clicked();
                     if clicked {
-                        self.view = View::Cloudflare;
+                        open_settings = true;
                     }
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if flat_button(ui, "CONFIGURAÇÕES", Tone::Secondary).clicked() {
+                    open_settings = true;
+                }
+                divider(ui);
                 let (led, label, label_color) = match s.engine {
                     Some(true) => (OK, "DOCKER", INK),
                     Some(false) => (DANGER, "DOCKER PARADO", DANGER),
@@ -375,23 +406,14 @@ impl Window {
                 let (cf_led, cf_label, cf_color) = if s.cloudflare {
                     (OK, "CLOUDFLARE", INK)
                 } else {
-                    (INK_DIM, "CLOUDFLARE · CONECTAR", ACCENT)
+                    (INK_DIM, "CLOUDFLARE SEM TOKEN", INK_DIM)
                 };
-                let clicked = ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new(cf_label)
-                                .font(theme::strong(12.0))
-                                .color(cf_color),
-                        )
-                        .sense(Sense::click()),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked();
+                ui.label(
+                    RichText::new(cf_label)
+                        .font(theme::strong(12.0))
+                        .color(cf_color),
+                );
                 led_dot(ui, cf_led, false, time);
-                if clicked {
-                    self.view = View::Cloudflare;
-                }
                 if let Some(busy) = &s.busy {
                     divider(ui);
                     let queued = if s.queued > 0 {
@@ -411,6 +433,9 @@ impl Window {
         drop(s);
         if install_update {
             self.shell.backend.submit(Job::InstallAppUpdate);
+        }
+        if open_settings {
+            self.go_settings();
         }
     }
 
@@ -578,18 +603,8 @@ impl Window {
                 egui::Label::new(RichText::new(err).font(theme::sans(13.5)).color(INK_DIM)).wrap(),
             );
             ui.add_space(10.0);
-            caption(ui, "PASTA");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.root_input)
-                    .font(theme::mono(12.5))
-                    .hint_text(r"C:\Users\…\srv-local")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(6.0);
-            if flat_button(ui, "GRAVAR", Tone::Primary).clicked()
-                && !self.root_input.trim().is_empty()
-            {
-                self.submit(Job::SetRoot(self.root_input.trim().into()));
+            if flat_button(ui, "ABRIR CONFIGURAÇÕES", Tone::Primary).clicked() {
+                self.go_settings();
             }
         });
     }
@@ -1099,13 +1114,188 @@ impl Window {
         });
     }
 
-    fn cloudflare(&mut self, ui: &mut Ui) {
-        let connected = self.shell.backend.state().cloudflare;
+    // ---------------------------------------------------------------- configurações
+
+    fn settings(&mut self, ui: &mut Ui) {
         ui.label(
-            RichText::new("CLOUDFLARE")
+            RichText::new("CONFIGURAÇÕES")
                 .font(theme::title(32.0))
                 .color(INK),
         );
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "O que muda neste computador e na sua conta: a pasta de instâncias, a \
+                     Cloudflare e o próprio srv-local.",
+                )
+                .font(theme::sans(14.5))
+                .color(INK_DIM),
+            )
+            .wrap(),
+        );
+        ui.add_space(6.0);
+
+        // Pasta de instâncias.
+        section(ui, "PASTA DE INSTÂNCIAS");
+        let (root, root_error) = {
+            let s = self.shell.backend.state();
+            (s.root.clone(), s.root_error.clone())
+        };
+        if let Some(err) = &root_error {
+            ui.label(
+                RichText::new(format!("erro · {err}"))
+                    .font(theme::sans(13.5))
+                    .color(DANGER),
+            );
+            ui.add_space(6.0);
+        }
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.root_input)
+                    .font(theme::mono(12.5))
+                    .hint_text(r"C:\Users\…\srv-local")
+                    .desired_width(430.0),
+            );
+            if flat_button(ui, "GRAVAR", Tone::Primary).clicked()
+                && !self.root_input.trim().is_empty()
+            {
+                self.submit(Job::SetRoot(self.root_input.trim().into()));
+            }
+            ui.add_enabled_ui(root.is_some(), |ui| {
+                if flat_button(ui, "ABRIR PASTA", Tone::Secondary).clicked()
+                    && let Some(root) = &root
+                {
+                    let _ = open::that_detached(root);
+                }
+            });
+        });
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "Aponta o app para outra pasta; para copiar as instâncias, use \
+                     `srvctl root migrate <destino>`.",
+                )
+                .font(theme::sans(12.5))
+                .color(INK_DIM),
+            )
+            .wrap(),
+        );
+
+        // Cloudflare.
+        section(ui, "CLOUDFLARE");
+        self.cloudflare_section(ui);
+
+        // O próprio srv-local.
+        section(ui, "SRV-LOCAL");
+        let autostart = super::autostart_on();
+        ui.horizontal(|ui| {
+            led_dot(ui, if autostart { OK } else { INK_DIM }, false, 0.0);
+            ui.label(
+                RichText::new("Subir com o Windows")
+                    .font(theme::strong(14.0))
+                    .color(INK),
+            );
+            ui.label(
+                RichText::new("— só na bandeja, no login")
+                    .font(theme::sans(13.0))
+                    .color(INK_DIM),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = if autostart { "DESLIGAR" } else { "LIGAR" };
+                if flat_button(ui, label, Tone::Secondary)
+                    .on_hover_text(
+                        r"grava HKCU\Software\Microsoft\Windows\CurrentVersion\Run\srv-local",
+                    )
+                    .clicked()
+                {
+                    self.shell.toggle_autostart();
+                    ui.ctx().request_repaint();
+                }
+            });
+        });
+        ui.add_space(12.0);
+
+        let available = self
+            .shell
+            .backend
+            .state()
+            .app_update
+            .available()
+            .map(str::to_owned);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Versão e atualização")
+                    .font(theme::strong(14.0))
+                    .color(INK),
+            );
+            ui.label(
+                RichText::new(format!("v{}", srv_local::VERSION))
+                    .font(theme::mono(12.0))
+                    .color(INK_DIM),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(version) = &available {
+                    if flat_button(ui, &format!("▲ ATUALIZAR PARA {version}"), Tone::Primary)
+                        .clicked()
+                    {
+                        self.submit(Job::InstallAppUpdate);
+                    }
+                } else if flat_button(ui, "PROCURAR ATUALIZAÇÃO", Tone::Secondary).clicked() {
+                    self.submit(Job::CheckAppUpdate);
+                }
+            });
+        });
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "O app procura versão nova um minuto depois de abrir e a cada 6 horas. \
+                     Atualizar não para os containers.",
+                )
+                .font(theme::sans(12.5))
+                .color(INK_DIM),
+            )
+            .wrap(),
+        );
+        ui.add_space(12.0);
+
+        let config_path = srv_local::config::Config::path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("config.toml")
+                    .font(theme::strong(14.0))
+                    .color(INK),
+            );
+            ui.label(
+                RichText::new(&config_path)
+                    .font(theme::mono(12.0))
+                    .color(INK_DIM),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if flat_button(ui, "ABRIR", Tone::Secondary).clicked()
+                    && let Ok(path) = srv_local::config::Config::path()
+                {
+                    let _ = open::that_detached(path);
+                }
+            });
+        });
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "Guarda a pasta de instâncias, o domínio e os domínios antigos ainda por \
+                     limpar; editar à mão vale ao reabrir o app.",
+                )
+                .font(theme::sans(12.5))
+                .color(INK_DIM),
+            )
+            .wrap(),
+        );
+    }
+
+    /// A parte da Cloudflare dentro de Configurações: token, zonas e domínio.
+    fn cloudflare_section(&mut self, ui: &mut Ui) {
+        let connected = self.shell.backend.state().cloudflare;
         ui.add(
             egui::Label::new(
                 RichText::new(
@@ -1113,14 +1303,12 @@ impl Window {
                      instância sozinho e passa o token do túnel ao cloudflared. Nada de \
                      painel nem de .env.",
                 )
-                .font(theme::sans(14.5))
+                .font(theme::sans(13.5))
                 .color(INK_DIM),
             )
             .wrap(),
         );
-        ui.add_space(12.0);
-        rule_dark(ui);
-        ui.add_space(14.0);
+        ui.add_space(8.0);
         if connected {
             ui.horizontal(|ui| {
                 led_dot(ui, OK, false, 0.0);
@@ -1130,9 +1318,9 @@ impl Window {
                         .color(OK),
                 );
             });
-            ui.add_space(20.0);
+            ui.add_space(12.0);
             self.zone_picker(ui);
-            ui.add_space(18.0);
+            ui.add_space(16.0);
             let has_domain = self.shell.backend.state().domain.is_some();
             ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(has_domain, |ui| {
@@ -1156,11 +1344,11 @@ impl Window {
             ui.add_space(16.0);
         }
         caption(ui, "1 · CRIE UM API TOKEN COM");
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         egui::Frame::new()
             .fill(PANEL)
             .stroke(Stroke::new(1.0, LINE))
-            .inner_margin(egui::Margin::symmetric(14, 12))
+            .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 for line in [
                     "Conta  →  Cloudflare Tunnel         →  Editar",
@@ -1171,43 +1359,41 @@ impl Window {
                     ui.label(RichText::new(line).font(theme::mono(12.0)).color(INK));
                 }
             });
-        ui.add_space(8.0);
+        ui.add_space(6.0);
         if flat_button(ui, "↗ ABRIR API TOKENS NA CLOUDFLARE", Tone::Secondary).clicked() {
             let _ = open::that_detached("https://dash.cloudflare.com/profile/api-tokens");
         }
-        ui.add_space(18.0);
+        ui.add_space(10.0);
         caption(ui, "2 · COLE O TOKEN");
-        ui.add_space(6.0);
+        ui.add_space(4.0);
+        // O campo mascara o token; o contador mostra que algo foi colado.
+        let len = self.cf_token.trim().chars().count();
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.cf_token)
                     .password(!self.cf_show)
                     .font(theme::mono(13.0))
                     .hint_text("clique e cole com Ctrl+V")
-                    .desired_width(400.0),
+                    .desired_width(340.0),
             );
             let toggle = if self.cf_show { "ESCONDER" } else { "MOSTRAR" };
             if flat_button(ui, toggle, Tone::Secondary).clicked() {
                 self.cf_show = !self.cf_show;
             }
+            ui.add_enabled_ui(len > 0, |ui| {
+                if flat_button(ui, "CONECTAR", Tone::Primary).clicked() {
+                    let token = std::mem::take(&mut self.cf_token);
+                    self.cf_show = false;
+                    self.submit(Job::CloudflareLogin(Secret(token.trim().to_owned())));
+                }
+            });
         });
         ui.add_space(4.0);
-        // O campo mascara o token; o contador mostra que algo foi colado.
-        let len = self.cf_token.trim().chars().count();
         let (text, color) = match len {
             0 => ("vazio".to_owned(), INK_DIM),
             n => (format!("{n} caracteres colados"), ACCENT),
         };
         ui.label(RichText::new(text).font(theme::mono(11.5)).color(color));
-        ui.add_space(12.0);
-        let ready = len > 0;
-        ui.add_enabled_ui(ready, |ui| {
-            if flat_button(ui, "CONECTAR", Tone::Primary).clicked() {
-                let token = std::mem::take(&mut self.cf_token);
-                self.cf_show = false;
-                self.submit(Job::CloudflareLogin(Secret(token.trim().to_owned())));
-            }
-        });
     }
 
     /// As zonas do token, uma por linha; clicar escolhe o domínio.
@@ -1457,7 +1643,7 @@ fn zone_row(
     time: f64,
 ) -> egui::Response {
     let width = ui.available_width().min(620.0);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 42.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 38.0), Sense::click());
     let hovered = response.hovered() && !chosen;
     let p = ui.painter();
     if chosen || hovered {
@@ -1594,6 +1780,15 @@ fn elide(ui: &Ui, text: &str, font: eframe::egui::FontId, max_width: f32) -> Str
         }
     }
     "…".into()
+}
+
+/// Título de uma seção de Configurações, com a linha firme embaixo.
+fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(2.0);
+    ui.label(RichText::new(title).font(theme::strong(13.0)).color(INK));
+    ui.add_space(3.0);
+    rule_dark(ui);
+    ui.add_space(8.0);
 }
 
 fn caption(ui: &mut Ui, text: &str) {

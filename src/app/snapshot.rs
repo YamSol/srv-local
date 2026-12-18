@@ -9,7 +9,8 @@
 //!
 //! `SRV_LOCAL_SNAPSHOT_SELECT=<instância>` escolhe a instância selecionada e
 //! `SRV_LOCAL_SNAPSHOT_VIEW=new` mostra o formulário de criação e
-//! `SRV_LOCAL_SNAPSHOT_VIEW=cloudflare` a conexão com a Cloudflare.
+//! `SRV_LOCAL_SNAPSHOT_VIEW=settings` a página Configurações (`cloudflare` é
+//! aceito como apelido antigo).
 //! `SRV_LOCAL_SNAPSHOT_UPDATE=<versão>` finge que há essa versão nova.
 //!
 //! Para desenhar estados sem tocar na API nem no `config.toml`:

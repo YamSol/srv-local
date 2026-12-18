@@ -8,6 +8,7 @@ Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões
 - Novo visual "Bancada": papel osso, tinta quente, acento de óxido e cores de estado semânticas (verde/ocre/vermelho); Barlow Semi Condensed nos títulos, Barlow no texto e IBM Plex Mono só nos dados; lista de instâncias sem os U01 da metáfora de rack, status em etiqueta, ação principal única, remover separado, console recolhido que abre sozinho quando um trabalho começa ou falha, e novo ícone de bandeja.
 
 ### Adicionado
+- Página **Configurações** no painel: pasta de instâncias (com gravar e abrir), Cloudflare (token, zonas, domínio, sincronizar e desconectar), subir com o Windows, versão/atualização e `config.toml`. O status de Cloudflare e Docker no topo fica só como indicador; o botão **CONFIGURAÇÕES** é a entrada explícita.
 - `[hooks]` no `srv.toml`: comandos PowerShell antes/depois de `up`, `down`, `restart`, `update`, `enable`, `disable` e `boot`, com `cwd` e `timeout_secs` opcionais, saída no console/log, falha em `before_*` cancela a ação e falha em `after_*` só avisa. `srvctl hooks <instância> [--run <evento>]` lista e testa; a ficha no painel mostra os hooks.
 - `[route.access]` no `srv.toml`: Cloudflare Access por instância, criado/atualizado pela API (aplicação + política inline) e validado no `cloudflared` via `originRequest.access`. Aceita `emails`, `domains`, `groups` e `session`; só mexe em aplicações `srv-local · <hostname>` e apaga as que sobram. O token precisa de **Conta → Access: Apps and Policies → Editar**.
 
