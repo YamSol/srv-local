@@ -42,7 +42,7 @@ src/
 
 **Nada bloqueia a interface.** Operações rodam numa fila em outra thread, uma de cada vez; outra thread lê o estado do Docker (4 s com o painel aberto, 20 s na bandeja). As duas acordam a janela e a bandeja quando algo muda.
 
-**Visual próprio.** IBM Plex Mono embutida, paleta âmbar sobre quase preto, linhas de 1 px, nada arredondado. O ícone é desenhado em código e muda o LED conforme o estado.
+**Visual próprio: "Bancada".** Instrumento de oficina em luz de dia: papel osso, tinta quente, acento de óxido e cores de estado com significado próprio (verde no ar, ocre subindo, vermelho problema). Barlow Semi Condensed nos títulos, Barlow no texto e IBM Plex Mono só nos dados, todas embutidas. Linhas de 1 px, cantos de 2 px, um único botão cheio de acento por ação principal e o remover separado. O ícone é desenhado em código e muda o LED conforme o estado.
 
 **Cloudflare pela API, segredos fora de arquivo.** O API token e o token do túnel ficam no Gerenciador de Credenciais do Windows, não no repositório nem no `.env`. A sincronização é idempotente: compara as rotas do túnel e o DNS com as instâncias publicadas e só muda a diferença. Ela roda junto com a geração dos sites; uma falha da API vira aviso para não segurar o boot, e o gateway sobe com o último token do túnel guardado. O domínio sai das zonas que o token enxerga (`cloudflare::choose_zone`), e a troca de domínio é planejada por funções puras e testadas, como o resto do DNS: `plan_dns` acerta a zona atual e `plan_cleanup` apaga, na zona antiga, só os registros com o comentário do srv-local.
 
