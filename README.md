@@ -14,7 +14,7 @@ O app substitui o que antes era feito à mão: ligar o Docker no login, subir os
 |---|---|
 | **Pasta de instâncias** | Onde ficam as suas instâncias: por padrão `%USERPROFILE%\srv-local`, fora do repositório do app. Veja [Pasta de instâncias](#pasta-de-instâncias). |
 | **Instância** | Uma subpasta da pasta de instâncias com `compose.yaml` e `srv.toml`. É um projeto do Compose. |
-| **`srv.toml`** | O que o app sabe da instância: descrição, se está ligada, ordem de subida e a rota opcional. Veja [docs/instancias.md](docs/instancias.md). |
+| **`srv.toml`** | O que o app sabe da instância: descrição, se está ligada, ordem de subida, a rota opcional (com Access) e os hooks. Veja [docs/instancias.md](docs/instancias.md). |
 | **Gateway** | A instância `gateway` (cloudflared + nginx), criada a partir do modelo em [`examples/gateway`](examples/gateway/). Sobe primeiro e cria a rede `srv-local`. |
 | **Ligada** | Sobe no login e, se tiver `[route]`, ganha site no gateway. Desligada fica parada e fora do gateway. |
 | **Domínio** | O domínio-base dos subdomínios, escolhido entre as zonas da sua conta Cloudflare e guardado no `config.toml` do usuário, não no repositório. Veja [Domínio](#domínio). |
@@ -54,7 +54,7 @@ Instâncias que montam caminhos relativos à pasta (o gateway monta `./sites`) s
 ![Painel com o rack de instâncias e a ficha da instância whoami](docs/img/painel.png)
 
 - **Rack**: uma linha por instância, com LED (âmbar aceso no ar, piscando subindo, vermelho com problema, apagado parada), rota, containers rodando e se sobe no boot.
-- **Ficha**: rota (clicável), pasta, containers e as ações — subir/parar, reiniciar, atualizar (pull + up), ligar/desligar, logs, abrir o `.env` e remover.
+- **Ficha**: rota (clicável), acesso do Cloudflare Access, pasta, hooks configurados, containers e as ações — subir/parar, reiniciar, atualizar (pull + up), ligar/desligar, logs, abrir o `.env` e remover.
 - **Nova instância**: nome, imagem, porta e subdomínio; o app cria a pasta, publica no gateway e sobe.
 - **Console**: tudo que o app fez, também gravado no log.
 
@@ -73,6 +73,8 @@ srvctl up blog                    # sobe (o gateway antes, se preciso)
 srvctl down blog                  # para; os volumes ficam
 srvctl update blog                # pull das imagens e recria o que mudou
 srvctl logs gateway -n 100 -f     # logs, acompanhando
+srvctl hooks blog                 # lista os hooks da instância
+srvctl hooks blog --run before_up # testa os hooks de um evento, sem executar a ação
 srvctl enable blog                # liga: sobe, entra no boot e no gateway
 srvctl disable blog               # desliga: sai do gateway, para e não sobe mais
 srvctl remove blog                # para e move a pasta para _removidas/
@@ -102,7 +104,26 @@ Ou no painel: **CLOUDFLARE · CONECTAR** no topo.
 
 ![Tela de conexão com a Cloudflare](docs/img/cloudflare.png)
 
-Permissões do token (em [API Tokens](https://dash.cloudflare.com/profile/api-tokens)): **Conta → Cloudflare Tunnel → Editar**, **Zona → DNS → Editar** e **Zona → Zona → Ler**, com a zona do seu domínio incluída em *Recursos de zona*. `CLOUDFLARE_API_TOKEN` no ambiente tem prioridade sobre o token guardado.
+Permissões do token (em [API Tokens](https://dash.cloudflare.com/profile/api-tokens)): **Conta → Cloudflare Tunnel → Editar**, **Zona → DNS → Editar** e **Zona → Zona → Ler**, com a zona do seu domínio incluída em *Recursos de zona*. Para usar `[route.access]` (login antes de chegar na instância), inclua também **Conta → Access: Apps and Policies → Editar**. `CLOUDFLARE_API_TOKEN` no ambiente tem prioridade sobre o token guardado.
+
+### Cloudflare Access por instância
+
+Com `[route.access]` no `srv.toml`, o srv-local cria/atualiza a aplicação e a política do Cloudflare Access daquele hostname e passa a validar o JWT no `cloudflared` (`originRequest.access`). Quem não estiver na política nem chega no nginx. Sem o bloco, a rota continua pública, como antes.
+
+```toml
+[route]
+subdomain = "blog"
+upstream = "blog-app:80"
+
+[route.access]                # opcional: login antes de chegar no app
+emails = ["eu@exemplo.com"]    # ou domains = ["exemplo.com"], groups = ["Equipe"]
+session = "24h"                # padrão 24h
+```
+
+- Pode combinar `emails`, `domains` (domínios de e-mail inteiros) e `groups` (nomes de grupos de Access já cadastrados na conta); as regras valem com OU.
+- O srv-local só mexe nas aplicações de Access cujo nome começa com `srv-local · `; uma aplicação sua no mesmo hostname vira erro, sem sobrescrita. Tirar o bloco, desligar ou remover a instância apaga a aplicação do srv-local na próxima sincronização.
+- A aplicação é criada no **Zero Trust** da conta Cloudflare; o token precisa da permissão **Conta → Access: Apps and Policies → Editar** (as demais rotas continuam funcionando sem ela).
+- O certificado grátis continua valendo: `blog.exemplo.com` sim, `blog.srv.exemplo.com` não.
 
 ### Domínio
 
@@ -130,6 +151,21 @@ Daí em diante, ligar, desligar, criar ou remover uma instância já publica ou 
 - **O túnel é do srv-local.** As rotas dele são reescritas a cada sincronização; rotas criadas à mão no painel somem.
 - **DNS com cuidado.** O srv-local só apaga registros com o comentário `gerenciado pelo srv-local`. CNAME de outro túnel é reapontado; qualquer outro registro com o mesmo nome vira erro, sem mexer.
 - **Sem internet no boot**, o gateway sobe com o token do túnel guardado da última vez. Sem API token, vale o `TUNNEL_TOKEN` do `gateway/.env` na pasta de instâncias, como antes.
+
+## Scripts (hooks) nas ações
+
+Cada instância pode rodar comandos antes/depois de subir, parar, reiniciar, atualizar, ligar, desligar e no boot:
+
+```toml
+[hooks]
+before_up = ["git -C C:/caminho/do/projeto pull --ff-only"]
+after_up = [{ run = "pwsh -File notify.ps1", cwd = "scripts", timeout_secs = 30 }]
+```
+
+- Eventos: `before_` e `after_` de `up`, `down`, `restart`, `update`, `enable`, `disable`, e `before_boot`/`after_boot` no boot.
+- Rodam no PowerShell, sem janela de console, na pasta da instância (ou no `cwd`, relativo a ela), com a saída indo para o console do painel, o terminal do `srvctl` e o `srv-local.log`.
+- Falha num `before_*` cancela a ação (nenhum hook seguinte roda); falha num `after_*` só vira aviso, porque a ação já terminou. Timeout padrão de 120 s por comando (`timeout_secs` para mudar); ao estourar, o processo é encerrado e o hook falha.
+- `srvctl hooks <instância>` lista o que está configurado; `srvctl hooks <instância> --run before_up` roda um evento sem executar a ação. A ficha no painel também mostra os hooks.
 
 ## Subir com o Windows
 

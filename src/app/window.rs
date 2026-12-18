@@ -10,6 +10,7 @@ use eframe::egui::{
     self, Align, Color32, Layout, RichText, Sense, Stroke, StrokeKind, Ui, ViewportCommand,
 };
 use srv_local::manager::{Health, Status};
+use srv_local::manifest::{Hook, RouteAccess};
 use srv_local::scaffold::NewInstance;
 
 use super::Shell;
@@ -587,6 +588,15 @@ impl Window {
                     }
                 }
                 ui.end_row();
+                if let Some(access) = mf.route.as_ref().and_then(|r| r.access.as_ref()) {
+                    caption(ui, "ACESSO");
+                    ui.label(
+                        RichText::new(access_summary(access))
+                            .font(theme::mono(12.0))
+                            .color(AMBER_DIM),
+                    );
+                    ui.end_row();
+                }
                 caption(ui, "PASTA");
                 if ui
                     .link(RichText::new(st.instance.dir.display().to_string()).color(TEXT))
@@ -596,6 +606,32 @@ impl Window {
                 }
                 ui.end_row();
             });
+
+        let hook_list: Vec<_> = mf.hooks.entries().collect();
+        if !hook_list.is_empty() {
+            ui.add_space(12.0);
+            caption(ui, &format!("HOOKS · {:02}", hook_list.len()));
+            ui.add_space(4.0);
+            egui::Grid::new("hooks")
+                .num_columns(2)
+                .spacing([16.0, 4.0])
+                .show(ui, |ui| {
+                    for (event, hook) in &hook_list {
+                        caption(ui, event.name());
+                        let mut text = hook_text(hook);
+                        if let Some(cwd) = hook.cwd() {
+                            text.push_str(&format!("  · cwd {cwd}"));
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text).font(theme::mono(11.5)).color(TEXT),
+                            )
+                            .wrap(),
+                        );
+                        ui.end_row();
+                    }
+                });
+        }
 
         ui.add_space(14.0);
         ui.add_enabled_ui(!busy, |ui| {
@@ -908,9 +944,10 @@ impl Window {
         caption(ui, "1 · CRIE UM API TOKEN COM");
         ui.add_space(4.0);
         for line in [
-            "Conta  →  Cloudflare Tunnel  →  Editar",
-            "Zona   →  DNS                →  Editar",
-            "Zona   →  Zona               →  Ler",
+            "Conta  →  Cloudflare Tunnel         →  Editar",
+            "Conta  →  Access: Apps and Policies →  Editar   (só com [route.access])",
+            "Zona   →  DNS                       →  Editar",
+            "Zona   →  Zona                      →  Ler",
         ] {
             ui.label(RichText::new(line).font(theme::mono(12.5)).color(TEXT));
         }
@@ -1249,6 +1286,24 @@ fn zone_row(
         response
     } else {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+}
+
+fn access_summary(access: &RouteAccess) -> String {
+    let mut who: Vec<String> = access.emails.clone();
+    who.extend(access.domains.iter().map(|d| format!("@{d}")));
+    who.extend(access.groups.iter().map(|g| format!("grupo {g}")));
+    format!(
+        "Cloudflare Access · {} · sessão {}",
+        who.join(", "),
+        access.session_duration()
+    )
+}
+
+fn hook_text(hook: &Hook) -> String {
+    match hook {
+        Hook::Command(cmd) => cmd.clone(),
+        Hook::Detailed(detail) => detail.run.clone(),
     }
 }
 
