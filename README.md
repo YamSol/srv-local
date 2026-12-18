@@ -57,6 +57,7 @@ Instâncias que montam caminhos relativos à pasta (o gateway monta `./sites`) s
 - **Ficha**: rota (clicável), acesso do Cloudflare Access, pasta, hooks configurados, containers e as ações — subir/parar, reiniciar, atualizar (pull + up), ligar/desligar, logs, abrir o `.env` e remover. Só a ação principal (subir ou ligar) vem cheia de acento; o remover fica separado, à direita.
 - **Nova instância**: nome, imagem, porta e subdomínio; o app cria a pasta, publica no gateway e sobe.
 - **Console**: tudo que o app fez, também gravado no log, recolhido na faixa inferior; abre sozinho quando um trabalho começa ou alguma linha falha.
+- **Configurações**: botão no topo do painel com tudo que é editável: pasta de instâncias, conexão e zonas da Cloudflare, subir com o Windows, versão/atualização e o `config.toml`. O status de Cloudflare e Docker no topo continua só como indicador.
 
 ![Formulário de nova instância](docs/img/nova-instancia.png)
 
@@ -100,9 +101,9 @@ srvctl cloudflare status    # há token? há token do túnel guardado?
 srvctl cloudflare logout
 ```
 
-Ou no painel: **CLOUDFLARE · CONECTAR** no topo.
+Ou no painel: **CONFIGURAÇÕES** no topo, seção **Cloudflare**.
 
-![Tela de conexão com a Cloudflare](docs/img/cloudflare.png)
+![Configurações · Cloudflare sem token](docs/img/cloudflare.png)
 
 Permissões do token (em [API Tokens](https://dash.cloudflare.com/profile/api-tokens)): **Conta → Cloudflare Tunnel → Editar**, **Zona → DNS → Editar** e **Zona → Zona → Ler**, com a zona do seu domínio incluída em *Recursos de zona*. Para usar `[route.access]` (login antes de chegar na instância), inclua também **Conta → Access: Apps and Policies → Editar**. `CLOUDFLARE_API_TOKEN` no ambiente tem prioridade sobre o token guardado.
 
@@ -133,9 +134,9 @@ O domínio não vem no repositório: cada um usa o seu. Ao conectar, o srv-local
 |---|---|
 | **nenhuma** | A conexão é recusada com o motivo: falta **Zona → Zona → Ler** e **Zona → DNS → Editar** na zona do seu domínio. |
 | **uma** | Ela vira o domínio sozinha. |
-| **várias** | Você escolhe: na tela **Cloudflare** do painel (clique na zona; o LED âmbar marca a em uso) ou com `srvctl domain set exemplo.com`. |
+| **várias** | Você escolhe: em **Configurações**, na seção **Cloudflare** do painel (clique na zona; o acento marca a em uso) ou com `srvctl domain set exemplo.com`. |
 
-![Tela da Cloudflare com as zonas do token e a em uso acesa](docs/img/zonas.png)
+![Configurações · Cloudflare com as zonas do token e a em uso marcada](docs/img/zonas.png)
 
 Zonas que ainda não estão ativas na Cloudflare (`pending`, por exemplo) aparecem marcadas; dá para escolher, mas o DNS só responde quando a zona ativar. `srvctl domain set` também aceita um subdomínio de uma zona (`srv.exemplo.com`), e aí as instâncias viram `<sub>.srv.exemplo.com` (lembre do limite de um nível do certificado grátis, abaixo).
 
